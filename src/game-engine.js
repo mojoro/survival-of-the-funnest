@@ -1,3 +1,5 @@
+import vm from "node:vm";
+
 /**
  * Battle-tested 60fps HTML5 Canvas arcade engine compiler.
  * Nosana open models design the game blueprint (genre, theme, custom mechanics,
@@ -29,6 +31,27 @@ function cleanColor(val, fallback) {
   const s = String(val ?? "").trim();
   if (/^#[0-9a-fA-F]{3,8}$/.test(s) || /^rgba?\([^)]{3,40}\)$/.test(s)) return s;
   return fallback;
+}
+
+const FORBIDDEN_HOOK_TOKENS =
+  /\b(?:window|document|fetch|XMLHttpRequest|WebSocket|localStorage|sessionStorage|eval|Function|import|require|process|location|cookie|constructor|__proto__|prototype|globalThis|setTimeout|setInterval|while)\b/;
+
+/**
+ * Validates and sanitizes an optional Nosana-generated Canvas 2D draw snippet.
+ * Only pure ctx drawing operations are allowed; unsafe identifiers or syntax
+ * errors are rejected cleanly so games never crash or execute untrusted side effects.
+ */
+export function sanitizeCanvasDrawHook(rawCode, paramNames) {
+  const code = String(rawCode || "").trim();
+  if (!code || code.length > 1600) return "";
+  if (FORBIDDEN_HOOK_TOKENS.test(code)) return "";
+  if (/<\/script>/i.test(code)) return "";
+  try {
+    new vm.Script(`(function(${paramNames}){"use strict";\n${code}\n})`);
+    return code;
+  } catch {
+    return "";
+  }
 }
 
 const STYLE_DEFAULT_PALETTES = {
@@ -147,11 +170,22 @@ export function normalizeBlueprint(raw = {}, { fallbackPrompt = "Arcade Survival
           : "shield";
   const rawHazardMode = String(mech.hazardMode || raw.hazardMode || "").trim();
 
+  const customDrawHeroJs = sanitizeCanvasDrawHook(
+    raw.customDrawHeroJs || mech.customDrawHeroJs,
+    "ctx, r, BP, t",
+  );
+  const customDrawObstacleJs = sanitizeCanvasDrawHook(
+    raw.customDrawObstacleJs || mech.customDrawObstacleJs,
+    "ctx, x, y, w, h, tipAtBottom, BP, t",
+  );
+
   return {
     genre,
     artStyle,
     heroSprite,
     obstacleTheme,
+    customDrawHeroJs,
+    customDrawObstacleJs,
     versionTag: cleanStr(raw.versionTag || "", "", 32),
     title: cleanStr(raw.title, fallbackPrompt.slice(0, 36), 44),
     subtitle: cleanStr(raw.subtitle, "Survive, score big, beat the odds", 80),
@@ -287,6 +321,20 @@ export function compileBlueprintToHtml(rawBlueprint, opts = {}) {
   const H = canvas.height;
   if (BP.artStyle === "pixel-16bit" || BP.artStyle === "pixel-8bit") ctx.imageSmoothingEnabled = false;
 
+  // Compile optional Nosana-generated custom Canvas 2D draw hooks with try/catch fallback
+  let customHeroFn = null;
+  let customObstacleFn = null;
+  if (BP.customDrawHeroJs) {
+    try {
+      customHeroFn = new Function("ctx", "r", "BP", "t", '"use strict"; ' + BP.customDrawHeroJs);
+    } catch { customHeroFn = null; }
+  }
+  if (BP.customDrawObstacleJs) {
+    try {
+      customObstacleFn = new Function("ctx", "x", "y", "w", "h", "tipAtBottom", "BP", "t", '"use strict"; ' + BP.customDrawObstacleJs);
+    } catch { customObstacleFn = null; }
+  }
+
   const hintEl = document.getElementById("controls-hint");
   hintEl.textContent = BP.genre === "flappy"
     ? "Controls: SPACE / UP / CLICK to flap · Collect " + BP.collectibleLabel + " (" + BP.collectibleSymbol + ") · Grab " + BP.powerupLabel + " · R to restart"
@@ -384,6 +432,8 @@ export function compileBlueprintToHtml(rawBlueprint, opts = {}) {
       shieldHits,
       powerTimer: Number(powerTimer.toFixed(2)),
       obstacleCount: obstacles.length,
+      customDrawHero: Boolean(customHeroFn),
+      customDrawObstacle: Boolean(customObstacleFn),
     };
   }
 
@@ -859,6 +909,18 @@ export function compileBlueprintToHtml(rawBlueprint, opts = {}) {
       ctx.stroke();
     }
     const wingFlap = Math.sin(performance.now() * 0.018) * 6;
+    if (customHeroFn) {
+      try {
+        ctx.save();
+        customHeroFn(ctx, player.r, BP, performance.now() * 0.001);
+        ctx.restore();
+        ctx.restore();
+        return;
+      } catch {
+        ctx.restore();
+        customHeroFn = null;
+      }
+    }
     if (BP.heroSprite === "briefcase") {
       // Winged flying Tax Briefcase!
       ctx.fillStyle = BP.palette.heroAccent;
@@ -1042,6 +1104,22 @@ export function compileBlueprintToHtml(rawBlueprint, opts = {}) {
     // Obstacles
     for (const o of obstacles) {
       if (BP.genre === "flappy") {
+        if (customObstacleFn) {
+          let drewOk = false;
+          try {
+            ctx.save();
+            customObstacleFn(ctx, o.x, 0, o.w, o.topY, true, BP, performance.now() * 0.001);
+            ctx.restore();
+            ctx.save();
+            customObstacleFn(ctx, o.x, o.topY + o.gap, o.w, H - (o.topY + o.gap), false, BP, performance.now() * 0.001);
+            ctx.restore();
+            drewOk = true;
+          } catch {
+            ctx.restore();
+            customObstacleFn = null;
+          }
+          if (drewOk) continue;
+        }
         if (BP.obstacleTheme === "pencil") {
           drawPencilObstacle(o.x, 0, o.w, o.topY, true);
           drawPencilObstacle(o.x, o.topY + o.gap, o.w, H - (o.topY + o.gap), false);

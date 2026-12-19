@@ -57,6 +57,8 @@ const BLUEPRINT_SCHEMA_DOC = `{
   "artStyle": "default" | "pixel-16bit" | "pixel-8bit" | "cel-neon" | "noir-4color",
   "heroSprite": "bird" | "briefcase" | "rocket" | "coin",
   "obstacleTheme": "beam" | "pencil" | "pipe" | "spike",
+  "customDrawHeroJs": "OPTIONAL pure Canvas2D JS body using (ctx, r, BP, t) centered at (0,0) to draw a custom themed hero (e.g. taco, cat, coffee cup). No DOM/window/loops; omit or empty string if standard heroSprite fits.",
+  "customDrawObstacleJs": "OPTIONAL pure Canvas2D JS body using (ctx, x, y, w, h, tipAtBottom, BP, t) to draw a custom themed flappy obstacle (e.g. hot sauce bottles, pencils, skyscrapers, lasers). tipAtBottom=true means top obstacle pointing DOWN toward the gate; tipAtBottom=false means bottom obstacle pointing UP toward the gate. No DOM/window/loops.",
   "title": "Short punchy game title (<= 36 chars)",
   "subtitle": "1-line witty hook explaining the objective (<= 72 chars)",
   "heroLabel": "Name of player character (<= 20 chars)",
@@ -110,7 +112,7 @@ RULES:
    - "flappy" for flying/jumping/pipe-dodging ideas (e.g. Flappy Bird twists)
    - "arena" for top-down dodging/collecting/survival ideas
    - "shooter" for blasting/defending/space-invader ideas
-3. Make the theme, title, copy, palette, powerup, hazardMode, and physics feel distinctly crafted for the prompt and variant twist.
+3. Make the theme, title, copy, palette, powerup, hazardMode, and physics feel distinctly crafted for the prompt and variant twist. Whenever the prompt asks for specific visual objects (e.g. tacos, hot sauce bottles, dragons, cacti, pencils), write clean Canvas 2D drawing code in "customDrawHeroJs" and/or "customDrawObstacleJs" so Nosana renders those custom shapes live!
 4. Keep all physics values strictly within the schema ranges (units are pixels/second).
 
 SCHEMA:

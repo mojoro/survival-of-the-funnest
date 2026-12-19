@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { detectStyleFromFeedback, parseAdoptChoice, parsePromoteChoice } from "../src/alook-worker.js";
-import { compileBlueprintToHtml, extractBlueprintJson, normalizeBlueprint } from "../src/game-engine.js";
+import { compileBlueprintToHtml, extractBlueprintJson, normalizeBlueprint, sanitizeCanvasDrawHook } from "../src/game-engine.js";
 import { GameStudioPipeline } from "../src/pipeline.js";
 import { extractHtmlDocument, runStaticPlayabilityCheck } from "../src/smoke-check.js";
 import { StudioStore } from "../src/store.js";
@@ -210,4 +210,25 @@ test("autonomous Alook worker parses style, promote, and adopt intents cleanly",
   assert.equal(parsePromoteChoice("looks cool!", games), null);
   assert.equal(parseAdoptChoice("Adopt v2", games[1]), 2);
   assert.equal(parseAdoptChoice("Keep refining (reply with more tweaks)", games[1]), null);
+});
+
+test("sanitizeCanvasDrawHook allows pure Canvas2D drawing and blocks unsafe globals or broken syntax", () => {
+  const safeHero = "ctx.fillStyle = '#facc15'; ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.fill();";
+  const safeObs = "ctx.fillStyle = '#dc2626'; ctx.fillRect(x, y, w, h);";
+  assert.equal(sanitizeCanvasDrawHook(safeHero, "ctx, r, BP, t"), safeHero);
+  assert.equal(sanitizeCanvasDrawHook(safeObs, "ctx, x, y, w, h, tipAtBottom, BP, t"), safeObs);
+
+  assert.equal(sanitizeCanvasDrawHook("fetch('https://evil.example')", "ctx, r, BP, t"), "");
+  assert.equal(sanitizeCanvasDrawHook("document.body.innerHTML = ''", "ctx, r, BP, t"), "");
+  assert.equal(sanitizeCanvasDrawHook("ctx.fillRect(0, 0, ", "ctx, r, BP, t"), "");
+
+  const html = compileBlueprintToHtml({
+    ...SAMPLE_BLUEPRINT_V1,
+    customDrawHeroJs: safeHero,
+    customDrawObstacleJs: safeObs,
+  });
+  const check = runStaticPlayabilityCheck(html);
+  assert.equal(check.passed, true);
+  assert.ok(html.includes("customHeroFn"));
+  assert.ok(html.includes("customObstacleFn"));
 });
