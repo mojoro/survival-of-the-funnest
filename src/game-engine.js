@@ -256,6 +256,29 @@ export function normalizeBlueprint(raw = {}, { fallbackPrompt = "Arcade Survival
   const projectileEmoji = cleanEmoji(vis.projectileEmoji || raw.projectileEmoji, "");
   const hitVerb = cleanStr(vis.hitVerb || raw.hitVerb, "SMASH!", 14).toUpperCase();
 
+  // If Nosana left the generic dark-slate default palette on a bright/themed bgStyle, upgrade to matching world colors
+  const isGenericSlate = usePal.bgTop.toLowerCase() === "#0f172a" && usePal.bgBottom.toLowerCase() === "#1e293b";
+  if (isGenericSlate && artStyle === "default") {
+    if (bgStyle === "kitchen") {
+      usePal.bgTop = "#fef3c7";
+      usePal.bgBottom = "#e7cfa3";
+      usePal.hero = "#ec4899";
+      usePal.hazard = "#9a3412";
+      usePal.hazardGlow = "#f97316";
+    } else if (bgStyle === "meadow") {
+      usePal.bgTop = "#38bdf8";
+      usePal.bgBottom = "#4ade80";
+      usePal.hero = "#f59e0b";
+      usePal.hazard = "#dc2626";
+      usePal.hazardGlow = "#f87171";
+    } else if (bgStyle === "dungeon") {
+      usePal.bgTop = "#292524";
+      usePal.bgBottom = "#1c1917";
+      usePal.hazard = "#b91c1c";
+      usePal.hazardGlow = "#fb923c";
+    }
+  }
+
   const customDrawHeroJs = sanitizeCanvasDrawHook(
     raw.customDrawHeroJs || mech.customDrawHeroJs,
     "ctx, r, BP, t",
@@ -454,6 +477,7 @@ export function compileBlueprintToHtml(rawBlueprint, opts = {}) {
         off.width = pixelRes;
         off.height = pixelRes;
         const octx = off.getContext("2d");
+        octx.fillStyle = "#ffffff";
         octx.font = Math.round(pixelRes * 0.78) + 'px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif';
         octx.textAlign = "center";
         octx.textBaseline = "middle";
@@ -465,6 +489,7 @@ export function compileBlueprintToHtml(rawBlueprint, opts = {}) {
       ctx.drawImage(off, -size / 2, -size / 2, size, size);
       ctx.imageSmoothingEnabled = prevSmooth;
     } else {
+      ctx.fillStyle = "#ffffff";
       ctx.font = Math.round(size * 0.86) + 'px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif';
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
