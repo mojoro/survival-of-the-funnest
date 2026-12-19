@@ -11,6 +11,7 @@ export const VALID_GENRES = ["flappy", "arena", "shooter"];
 export const VALID_ART_STYLES = ["default", "pixel-16bit", "cel-neon", "noir-4color"];
 export const VALID_POWERUPS = ["shield", "magnet", "slowmo", "doubleScore"];
 export const VALID_HAZARD_MODES = ["classic", "oscillating", "sweeping", "boss_wave"];
+export const VALID_HERO_SPRITES = ["bird", "briefcase", "rocket", "coin"];
 
 function clamp(val, min, max, fallback) {
   const n = Number(val);
@@ -108,9 +109,17 @@ export function normalizeBlueprint(raw = {}, { fallbackPrompt = "Arcade Survival
   const mech = raw.mechanics || {};
   const copy = raw.copy || {};
 
+  const heroSprite = VALID_HERO_SPRITES.includes(raw.heroSprite)
+    ? raw.heroSprite
+    : /tax|audit|office|irs|file|money|bank/i.test(`${raw.title || ""} ${fallbackPrompt}`)
+      ? "briefcase"
+      : "bird";
+
   return {
     genre,
     artStyle,
+    heroSprite,
+    versionTag: cleanStr(raw.versionTag || "", "", 32),
     title: cleanStr(raw.title, fallbackPrompt.slice(0, 36), 44),
     subtitle: cleanStr(raw.subtitle, "Survive, score big, beat the odds", 80),
     heroLabel: cleanStr(raw.heroLabel, "Hero", 24),
@@ -231,7 +240,7 @@ export function compileBlueprintToHtml(rawBlueprint, opts = {}) {
 <div class="shell">
   <div class="topbar">
     <div><strong>${bp.title}</strong> &middot; <span style="opacity:0.75">${bp.twistRule}</span></div>
-    <span class="tag">${bp.artStyle} &middot; ${bp.genre}</span>
+    <span class="tag">${bp.versionTag ? bp.versionTag + " &middot; " : ""}${bp.artStyle} &middot; ${bp.genre}</span>
   </div>
   <canvas id="game" width="800" height="500" aria-label="${bp.title}"></canvas>
   <div class="foot" id="controls-hint"></div>
@@ -296,12 +305,22 @@ export function compileBlueprintToHtml(rawBlueprint, opts = {}) {
   let powerups = [];
   let bullets = [];
   let particles = [];
+  let popups = [];
   let stars = Array.from({ length: 34 }, (_, i) => ({
     x: (i * 97) % W,
     y: (i * 53) % H,
     s: 1 + (i % 3),
     sp: 22 + (i % 4) * 18,
   }));
+  let skyline = Array.from({ length: 14 }, (_, i) => ({
+    x: i * 68,
+    w: 44 + (i % 3) * 14,
+    h: 45 + ((i * 37) % 85),
+  }));
+
+  function spawnPopup(x, y, text, color = BP.palette.collectible) {
+    popups.push({ x, y, text, color, life: 0.9, maxLife: 0.9 });
+  }
 
   function spawnParticles(x, y, color, count = 12, speed = 170) {
     for (let i = 0; i < count; i++) {
@@ -350,6 +369,7 @@ export function compileBlueprintToHtml(rawBlueprint, opts = {}) {
     powerups = [];
     bullets = [];
     particles = [];
+    popups = [];
     if (BP.genre === "flappy") {
       player.x = 180;
       player.y = H * 0.46;
@@ -398,6 +418,7 @@ export function compileBlueprintToHtml(rawBlueprint, opts = {}) {
       shake = 0.22;
       flashAlpha = 0.35;
       spawnParticles(player.x, player.y, BP.palette.powerup, 20, 230);
+      spawnPopup(player.x, player.y - 24, BP.powerupLabel.toUpperCase() + " SAVED!", BP.palette.powerup);
       beep(310, 0.14, "sawtooth", 0.1);
       if (BP.genre === "flappy") {
         player.y = Math.max(45, Math.min(H - 65, player.y));
@@ -417,19 +438,22 @@ export function compileBlueprintToHtml(rawBlueprint, opts = {}) {
     syncDebugState();
   }
 
-  function addScore(pts, x, y, color = BP.palette.collectible) {
+  function addScore(pts, x, y, color = BP.palette.collectible, label = "") {
     const mult = (BP.powerupType === "doubleScore" && powerTimer > 0) ? 2 : 1;
-    score += pts * mult;
+    const total = pts * mult;
+    score += total;
     if (score > best) {
       best = score;
       try { localStorage.setItem(STORAGE_KEY, String(best)); } catch {}
     }
     spawnParticles(x, y, color, 10, 140);
+    spawnPopup(x, y - 14, "+" + total + (label ? " " + label : ""), color);
     beep(680 + Math.min(400, combo * 45), 0.06, "sine", 0.08);
   }
 
   function grantPowerup(x, y) {
     spawnParticles(x, y, BP.palette.powerup, 18, 210);
+    spawnPopup(x, y - 18, BP.powerupLabel.toUpperCase() + "!", BP.palette.powerup);
     beep(880, 0.12, "triangle", 0.1);
     if (BP.powerupType === "shield") {
       shieldHits = Math.min(2, shieldHits + 1);
@@ -586,6 +610,15 @@ export function compileBlueprintToHtml(rawBlueprint, opts = {}) {
     for (const s of stars) {
       s.x -= s.sp * dt;
       if (s.x < 0) { s.x = W; s.y = Math.random() * H; }
+    }
+    for (const b of skyline) {
+      b.x -= (state === "PLAYING" ? 42 : 14) * dt;
+      if (b.x + b.w < 0) b.x = W + 20;
+    }
+    for (let i = popups.length - 1; i >= 0; i--) {
+      popups[i].y -= 44 * dt;
+      popups[i].life -= dt;
+      if (popups[i].life <= 0) popups.splice(i, 1);
     }
     if (shake > 0) shake = Math.max(0, shake - dt);
     if (flashAlpha > 0) flashAlpha = Math.max(0, flashAlpha - dt * 1.8);
@@ -792,12 +825,58 @@ export function compileBlueprintToHtml(rawBlueprint, opts = {}) {
       ctx.arc(0, 0, player.r + 7, 0, Math.PI * 2);
       ctx.stroke();
     }
-    if (BP.artStyle === "pixel-16bit") {
+    const wingFlap = Math.sin(performance.now() * 0.018) * 6;
+    if (BP.heroSprite === "briefcase") {
+      // Winged flying Tax Briefcase!
+      ctx.fillStyle = BP.palette.heroAccent;
+      ctx.beginPath();
+      ctx.moveTo(-6, -4);
+      ctx.lineTo(-22, -14 + wingFlap);
+      ctx.lineTo(-14, 4);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = BP.palette.hero;
+      ctx.fillRect(-16, -11, 32, 22);
+      ctx.strokeStyle = BP.artStyle === "cel-neon" ? "#000" : BP.palette.heroAccent;
+      ctx.lineWidth = BP.artStyle === "cel-neon" ? 3 : 2;
+      ctx.strokeRect(-16, -11, 32, 22);
+      ctx.strokeRect(-6, -16, 12, 5);
+      ctx.fillStyle = BP.palette.powerup;
+      ctx.fillRect(-3, -2, 6, 5);
+      ctx.fillStyle = "#111";
+      ctx.font = "bold 11px monospace";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(BP.collectibleSymbol, 8, 1);
+    } else if (BP.heroSprite === "rocket") {
+      ctx.fillStyle = BP.palette.powerup;
+      ctx.beginPath();
+      ctx.moveTo(-16, 0);
+      ctx.lineTo(-26 - Math.random() * 6, -5);
+      ctx.lineTo(-26 - Math.random() * 6, 5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = BP.palette.hero;
+      ctx.beginPath();
+      ctx.moveTo(20, 0);
+      ctx.lineTo(-12, -12);
+      ctx.lineTo(-16, 0);
+      ctx.lineTo(-12, 12);
+      ctx.closePath();
+      ctx.fill();
+      if (BP.artStyle === "cel-neon") { ctx.strokeStyle = "#000"; ctx.lineWidth = 3; ctx.stroke(); }
+      ctx.fillStyle = BP.palette.heroAccent;
+      ctx.beginPath();
+      ctx.arc(3, 0, 5, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (BP.artStyle === "pixel-16bit") {
       const s = player.r;
       ctx.fillStyle = BP.palette.hero;
       ctx.fillRect(-s, -s + 3, s * 2, s * 2 - 6);
       ctx.fillStyle = BP.palette.heroAccent;
-      ctx.fillRect(-s + 4, -s + 6, s, 6);
+      ctx.fillRect(-s + 4, -s + 6 + Math.round(wingFlap * 0.4), s, 6);
+      ctx.fillStyle = BP.palette.powerup;
+      ctx.fillRect(s - 2, -2, 7, 5);
       ctx.fillStyle = "#111";
       ctx.fillRect(s - 9, -6, 5, 5);
     } else {
@@ -812,11 +891,22 @@ export function compileBlueprintToHtml(rawBlueprint, opts = {}) {
       }
       ctx.fillStyle = BP.palette.heroAccent;
       ctx.beginPath();
-      ctx.arc(5, -4, 5, 0, Math.PI * 2);
+      ctx.ellipse(-6, 2 + wingFlap * 0.5, 9, 5, -0.3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = BP.palette.powerup;
+      ctx.beginPath();
+      ctx.moveTo(player.r - 2, -4);
+      ctx.lineTo(player.r + 9, 0);
+      ctx.lineTo(player.r - 2, 5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = "#fff";
+      ctx.beginPath();
+      ctx.arc(6, -5, 5, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = "#0b0d12";
       ctx.beginPath();
-      ctx.arc(7, -4, 2.2, 0, Math.PI * 2);
+      ctx.arc(8, -5, 2.3, 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.restore();
@@ -842,6 +932,12 @@ export function compileBlueprintToHtml(rawBlueprint, opts = {}) {
     const step = BP.artStyle === "pixel-16bit" ? 32 : 48;
     for (let x = 0; x < W; x += step) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
     for (let y = 0; y < H; y += step) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+
+    // Parallax skyline silhouette
+    ctx.fillStyle = BP.artStyle === "noir-4color" ? "rgba(255,255,255,0.06)" : "rgba(255,255,255,0.05)";
+    for (const b of skyline) {
+      ctx.fillRect(b.x, H - b.h, b.w, b.h);
+    }
 
     // Parallax stars / rain
     ctx.fillStyle = BP.artStyle === "noir-4color" ? "rgba(255,255,255,0.22)" : "rgba(255,255,255,0.35)";
@@ -913,6 +1009,15 @@ export function compileBlueprintToHtml(rawBlueprint, opts = {}) {
       ctx.globalAlpha = Math.max(0, pt.life / pt.maxLife);
       ctx.fillStyle = pt.color;
       ctx.fillRect(pt.x - pt.size / 2, pt.y - pt.size / 2, pt.size, pt.size);
+    }
+    // Floating score/event popups
+    ctx.font = "bold 15px monospace";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    for (const pop of popups) {
+      ctx.globalAlpha = Math.max(0, pop.life / pop.maxLife);
+      ctx.fillStyle = pop.color;
+      ctx.fillText(pop.text, pop.x, pop.y);
     }
     ctx.globalAlpha = 1;
 

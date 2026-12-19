@@ -249,8 +249,14 @@ export class GameStudioPipeline {
       });
 
       const gen = await this.generateBlueprint(messages, { endpointIndex: 0 });
+      const nextVer = game.versions.length + 1;
       const refinedBlueprint = normalizeBlueprint(
-        { ...baseBlueprint, ...gen.blueprint, _stylePaletteUpdated: Boolean(gen.blueprint?.palette) },
+        {
+          ...baseBlueprint,
+          ...gen.blueprint,
+          versionTag: `v${nextVer} · from v${targetBase}`,
+          _stylePaletteUpdated: Boolean(gen.blueprint?.palette),
+        },
         {
           fallbackPrompt: game.prompt,
           forceStyle: stylePreset || null,
