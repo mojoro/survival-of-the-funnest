@@ -21,12 +21,13 @@ The engine's existing hook `window.__GAME_STATE__` (`state` READY/PLAYING/GAMEOV
 | controls_text_in_dom | controls are explained outside the canvas |
 | start_screen_waits_for_input | READY persists for 2s with no input |
 | input_starts_game | Space or click → PLAYING |
-| input_changes_player_motion | the player's trajectory differs with input vs. idle |
+| input_changes_player_motion | A/B test: from the same running state, one real key press bends the player's fitted trajectory far beyond a no-input control window (≥2 of 3 pairs) |
 | no_instant_game_over | still PLAYING about 1.8s after start (a keep-alive bot is flapping) |
 | survives_10s_scripted_input | 10s of input with no new errors |
 | obstacles_spawn, obstacles_keep_coming | `obstacleCount` reaches ≥1 and keeps changing |
 | score_progresses | score increases during play |
-| idle_player_loses, restart_works | GAMEOVER is reachable, and restart returns to PLAYING |
+| idle_player_loses | after banking a score, an idle player reaches GAMEOVER |
+| restart_works | restart → PLAYING, score reset to 0, the player keeps moving, and the same A/B steering test passes again |
 | no_runtime_errors | no `pageerror` or `console.error` (page errors include the line number) |
 
 **Hookless mode** applies to pages without the hook, or when you pass `--hookless`. State-based checks are reported as `skipped`. Input and spawn checks fall back to pixel heuristics: `obstacles_spawn` checks that the right-hand side of the canvas keeps changing.
@@ -40,5 +41,7 @@ The engine's existing hook `window.__GAME_STATE__` (`state` READY/PLAYING/GAMEOV
 ```bash
 cd test/fixtures && python -m http.server 8766 &
 node playtest.mjs http://localhost:8766/playtest-game.html            # expect exit 0
-node playtest.mjs "http://localhost:8766/playtest-game.html?noSpawn=1" # expect exit 1 (spawn gate)
+node playtest.mjs "http://localhost:8766/playtest-game.html?noSpawn=1"       # expect exit 1 (spawn gate)
+node playtest.mjs "http://localhost:8766/playtest-game.html?frozenRestart=1" # expect exit 1 (restart_works)
+node playtest.mjs "http://localhost:8766/playtest-game.html?ignoreInput=1"   # expect exit 1 (input_changes_player_motion)
 ```
