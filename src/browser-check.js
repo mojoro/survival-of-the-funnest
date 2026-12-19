@@ -119,6 +119,10 @@ export async function runBrowserPlayabilityCheck(previewUrl, { screenshotPath = 
       await page.waitForTimeout(350);
       await page.keyboard.up("ArrowRight");
       await page.waitForTimeout(450);
+    } else if (idleState?.genre === "whack") {
+      await page.waitForTimeout(260);
+      await page.keyboard.press("Space");
+      await page.waitForTimeout(300);
     } else {
       await page.keyboard.press("Space");
       await page.waitForTimeout(300);
@@ -131,7 +135,9 @@ export async function runBrowserPlayabilityCheck(previewUrl, { screenshotPath = 
     const moved =
       playState && idleState
         ? playState.state === "PLAYING" &&
-          (playState.playerY !== startY || playState.playerX !== idleState.playerX)
+          (playState.playerY !== startY ||
+            playState.playerX !== idleState.playerX ||
+            playState.score > 0)
         : afterPlay.checksum !== before.checksum;
 
     add(

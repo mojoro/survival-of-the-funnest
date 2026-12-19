@@ -9,7 +9,7 @@ import vm from "node:vm";
  * and a verified READY -> PLAYING -> GAMEOVER -> RESTART lifecycle.
  */
 
-export const VALID_GENRES = ["flappy", "arena", "shooter"];
+export const VALID_GENRES = ["flappy", "arena", "shooter", "whack"];
 export const VALID_ART_STYLES = ["default", "pixel-16bit", "pixel-8bit", "cel-neon", "noir-4color"];
 export const VALID_POWERUPS = ["shield", "magnet", "slowmo", "doubleScore"];
 export const VALID_HAZARD_MODES = ["classic", "oscillating", "sweeping", "boss_wave"];
@@ -122,7 +122,11 @@ const STYLE_DEFAULT_PALETTES = {
  * are guaranteed fun, responsive, and impossible to break (e.g. no 3px/s pipes).
  */
 export function normalizeBlueprint(raw = {}, { fallbackPrompt = "Arcade Survival", forceStyle = null } = {}) {
-  const genre = VALID_GENRES.includes(raw.genre) ? raw.genre : "flappy";
+  const genre = VALID_GENRES.includes(raw.genre)
+    ? raw.genre
+    : /whack|mole|smash|bonk|pop[\s-]?up/i.test(`${raw.title || ""} ${fallbackPrompt}`)
+      ? "whack"
+      : "flappy";
   const requestedStyle = forceStyle || raw.artStyle;
   const artStyle = VALID_ART_STYLES.includes(requestedStyle) ? requestedStyle : "default";
   const basePal = STYLE_DEFAULT_PALETTES[artStyle];
@@ -338,9 +342,11 @@ export function compileBlueprintToHtml(rawBlueprint, opts = {}) {
   const hintEl = document.getElementById("controls-hint");
   hintEl.textContent = BP.genre === "flappy"
     ? "Controls: SPACE / UP / CLICK to flap · Collect " + BP.collectibleLabel + " (" + BP.collectibleSymbol + ") · Grab " + BP.powerupLabel + " · R to restart"
-    : BP.genre === "arena"
-      ? "Controls: WASD / ARROWS or MOUSE to steer · SPACE for dash · Grab " + BP.collectibleLabel + " & " + BP.powerupLabel
-      : "Controls: WASD / ARROWS or MOUSE to move · SPACE / CLICK to fire · Dodge " + BP.hazardLabel + " & grab " + BP.powerupLabel;
+    : BP.genre === "whack"
+      ? "Controls: CLICK (or press 1-9 / SPACE) to smash popping " + BP.hazardLabel + " · Avoid allies · Beat the 30s clock · R to restart"
+      : BP.genre === "arena"
+        ? "Controls: WASD / ARROWS or MOUSE to steer · SPACE for dash · Grab " + BP.collectibleLabel + " & " + BP.powerupLabel
+        : "Controls: WASD / ARROWS or MOUSE to move · SPACE / CLICK to fire · Dodge " + BP.hazardLabel + " & grab " + BP.powerupLabel;
 
   // Lightweight procedural Web Audio synth (zero external audio files)
   let audioCtx = null;
@@ -387,6 +393,16 @@ export function compileBlueprintToHtml(rawBlueprint, opts = {}) {
   let bullets = [];
   let particles = [];
   let popups = [];
+  let whackTimer = 30;
+  let malletSwing = 0;
+  let holes = Array.from({ length: 9 }, (_, i) => ({
+    idx: i,
+    x: 210 + (i % 3) * 190,
+    y: 155 + Math.floor(i / 3) * 125,
+    rx: 58,
+    ry: 22,
+    active: null,
+  }));
   let stars = Array.from({ length: 34 }, (_, i) => ({
     x: (i * 97) % W,
     y: (i * 53) % H,
@@ -431,7 +447,7 @@ export function compileBlueprintToHtml(rawBlueprint, opts = {}) {
       playerY: Math.round(player.y),
       shieldHits,
       powerTimer: Number(powerTimer.toFixed(2)),
-      obstacleCount: obstacles.length,
+      obstacleCount: BP.genre === "whack" ? holes.filter((h) => h.active && !h.active.hit).length : obstacles.length,
       customDrawHero: Boolean(customHeroFn),
       customDrawObstacle: Boolean(customObstacleFn),
     };
@@ -453,12 +469,22 @@ export function compileBlueprintToHtml(rawBlueprint, opts = {}) {
     bullets = [];
     particles = [];
     popups = [];
+    whackTimer = 30;
+    malletSwing = 0;
+    for (const h of holes) h.active = null;
     if (BP.genre === "flappy") {
       player.x = 180;
       player.y = H * 0.46;
       player.vx = 0;
       player.vy = 0;
       player.r = 17;
+    } else if (BP.genre === "whack") {
+      player.x = W * 0.5;
+      player.y = H * 0.5;
+      player.vx = 0;
+      player.vy = 0;
+      player.r = 20;
+      spawnTimer = 0.2;
     } else if (BP.genre === "arena") {
       player.x = W * 0.5;
       player.y = H * 0.5;
@@ -479,12 +505,62 @@ export function compileBlueprintToHtml(rawBlueprint, opts = {}) {
     syncDebugState();
   }
 
+  function spawnWhackMole() {
+    const empty = holes.filter((h) => !h.active);
+    if (empty.length === 0) return;
+    const hole = empty[Math.floor(Math.random() * empty.length)];
+    const r = Math.random();
+    const kind = r < 0.14 ? "bonus" : r < 0.24 ? "ally" : "enemy";
+    const dur = Math.max(0.75, 1.55 - (30 - whackTimer) * 0.02);
+    hole.active = { kind, rise: 0, ttl: dur, maxTtl: dur, hit: false };
+  }
+
+  function tryWhackAt(wx, wy, forcedHoleIdx = -1) {
+    malletSwing = 0.18;
+    player.x = wx;
+    player.y = wy;
+    let targetHole = forcedHoleIdx >= 0 ? holes[forcedHoleIdx] : null;
+    if (!targetHole) {
+      for (const h of holes) {
+        if (Math.abs(wx - h.x) <= h.rx + 14 && wy >= h.y - 88 && wy <= h.y + 28) {
+          targetHole = h;
+          break;
+        }
+      }
+    }
+    if (targetHole && targetHole.active && !targetHole.active.hit) {
+      const m = targetHole.active;
+      m.hit = true;
+      m.ttl = 0.16;
+      shake = 0.18;
+      if (m.kind === "ally") {
+        combo = 0;
+        score = Math.max(0, score - 2);
+        spawnParticles(targetHole.x, targetHole.y - 34, "#fbbf24", 14, 180);
+        spawnPopup(targetHole.x, targetHole.y - 54, "FRIENDLY FIRE! -2", "#f87171");
+        beep(180, 0.15, "sawtooth", 0.1);
+      } else {
+        combo++;
+        const pts = m.kind === "bonus" ? 3 : 1;
+        addScore(pts, targetHole.x, targetHole.y - 36, m.kind === "bonus" ? BP.palette.powerup : BP.palette.collectible, m.kind === "bonus" ? "CRIT!" : "SMASH!");
+      }
+      syncDebugState();
+    } else {
+      spawnParticles(wx, wy, "rgba(255,255,255,0.45)", 5, 80);
+      beep(240, 0.04, "triangle", 0.05);
+    }
+  }
+
   function startRun(withInitialAction = true) {
     resetEntities();
     state = "PLAYING";
     runCount++;
     if (withInitialAction && BP.genre === "flappy") {
       doFlap();
+    } else if (withInitialAction && BP.genre === "whack") {
+      spawnWhackMole();
+      spawnWhackMole();
+      beep(520, 0.08, "triangle", 0.09);
     } else if (withInitialAction && BP.genre === "shooter") {
       fireBullet();
     } else {
@@ -642,13 +718,21 @@ export function compileBlueprintToHtml(rawBlueprint, opts = {}) {
     });
   }
 
-  function handlePrimaryInput() {
+  function handlePrimaryInput(clickX = null, clickY = null) {
     if (state === "READY") {
       startRun(true);
     } else if (state === "GAMEOVER") {
       startRun(true);
     } else if (state === "PLAYING") {
       if (BP.genre === "flappy") doFlap();
+      else if (BP.genre === "whack") {
+        if (clickX !== null && clickY !== null) {
+          tryWhackAt(clickX, clickY);
+        } else {
+          const live = holes.find((h) => h.active && !h.active.hit && h.active.kind !== "ally") || holes[4];
+          tryWhackAt(live.x, live.y - 28, live.idx);
+        }
+      }
       else if (BP.genre === "shooter") fireBullet();
       else if (BP.genre === "arena" && player.dashCd <= 0) {
         player.dashCd = 1.2;
@@ -661,9 +745,15 @@ export function compileBlueprintToHtml(rawBlueprint, opts = {}) {
 
   window.addEventListener("keydown", (e) => {
     keys[e.code] = true;
+    if (BP.genre === "whack" && state === "PLAYING" && /^Digit[1-9]$/.test(e.code)) {
+      const idx = Number(e.code.slice(5)) - 1;
+      const h = holes[idx];
+      if (h) tryWhackAt(h.x, h.y - 28, idx);
+      return;
+    }
     if (e.code === "Space" || e.code === "ArrowUp" || e.code === "KeyW" || e.code === "Enter") {
       if (e.code === "Space" || e.code === "ArrowUp" || e.code === "ArrowDown") e.preventDefault();
-      if (BP.genre === "flappy" || state !== "PLAYING" || e.code === "Space") {
+      if (BP.genre === "flappy" || BP.genre === "whack" || state !== "PLAYING" || e.code === "Space") {
         handlePrimaryInput();
       }
     } else if (e.code === "KeyR" && state !== "READY") {
@@ -678,13 +768,17 @@ export function compileBlueprintToHtml(rawBlueprint, opts = {}) {
     pointer.x = ((e.clientX - rect.left) / rect.width) * W;
     pointer.y = ((e.clientY - rect.top) / rect.height) * H;
     pointer.active = true;
-    handlePrimaryInput();
+    handlePrimaryInput(pointer.x, pointer.y);
   });
 
   canvas.addEventListener("pointermove", (e) => {
     const rect = canvas.getBoundingClientRect();
     pointer.x = ((e.clientX - rect.left) / rect.width) * W;
     pointer.y = ((e.clientY - rect.top) / rect.height) * H;
+    if (BP.genre === "whack" && state === "PLAYING") {
+      player.x = pointer.x;
+      player.y = pointer.y;
+    }
   });
 
   canvas.addEventListener("pointerup", () => { pointer.active = false; });
@@ -724,9 +818,31 @@ export function compileBlueprintToHtml(rawBlueprint, opts = {}) {
     if (player.fireCd > 0) player.fireCd = Math.max(0, player.fireCd - dt);
 
     powerSpawnTimer -= dt;
-    if (powerSpawnTimer <= 0) {
+    if (powerSpawnTimer <= 0 && BP.genre !== "whack") {
       spawnPowerup();
       powerSpawnTimer = 7.5 + Math.random() * 3.5;
+    }
+
+    if (BP.genre === "whack") {
+      if (malletSwing > 0) malletSwing = Math.max(0, malletSwing - dt);
+      whackTimer = Math.max(0, whackTimer - dt);
+      if (whackTimer <= 0) {
+        triggerGameOver();
+        return;
+      }
+      spawnTimer -= dt;
+      if (spawnTimer <= 0) {
+        spawnWhackMole();
+        spawnTimer = Math.max(0.32, 0.78 - (30 - whackTimer) * 0.015);
+      }
+      for (const h of holes) {
+        if (!h.active) continue;
+        h.active.rise = Math.min(1, h.active.rise + dt * 7);
+        h.active.ttl -= dt;
+        if (h.active.ttl <= 0) h.active = null;
+      }
+      syncDebugState();
+      return;
     }
 
     if (BP.genre === "flappy") {
@@ -1101,6 +1217,67 @@ export function compileBlueprintToHtml(rawBlueprint, opts = {}) {
       else ctx.fillRect(s.x, s.y, s.s, s.s);
     }
 
+    // Whack-a-mole 3x3 trenches & popping targets
+    if (BP.genre === "whack") {
+      for (const h of holes) {
+        ctx.fillStyle = "rgba(0,0,0,0.45)";
+        ctx.beginPath();
+        ctx.ellipse(h.x, h.y + 4, h.rx + 4, h.ry + 4, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#1c1917";
+        ctx.beginPath();
+        ctx.ellipse(h.x, h.y, h.rx, h.ry, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = "rgba(255,255,255,0.22)";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        ctx.fillStyle = "rgba(255,255,255,0.42)";
+        ctx.font = "bold 12px monospace";
+        ctx.textAlign = "center";
+        ctx.fillText(String(h.idx + 1), h.x, h.y + h.ry + 14);
+
+        if (h.active) {
+          const m = h.active;
+          const popH = Math.round(62 * m.rise);
+          const tx = h.x - 26;
+          const ty = h.y - popH;
+          const tw = 52;
+          const th = popH + 6;
+          ctx.save();
+          if (m.hit) ctx.globalAlpha = 0.5;
+          const coatColor = m.kind === "ally" ? "#2563eb" : m.kind === "bonus" ? "#eab308" : "#dc2626";
+          ctx.fillStyle = coatColor;
+          ctx.fillRect(tx + 6, ty + 24, tw - 12, Math.max(8, th - 24));
+          ctx.strokeStyle = "#f8fafc";
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.moveTo(tx + 10, ty + 26);
+          ctx.lineTo(tx + tw - 10, ty + th - 4);
+          ctx.moveTo(tx + tw - 10, ty + 26);
+          ctx.lineTo(tx + 10, ty + th - 4);
+          ctx.stroke();
+          ctx.fillStyle = "#fde68a";
+          ctx.beginPath();
+          ctx.arc(h.x, ty + 18, 12, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = "#111827";
+          ctx.fillRect(h.x - 14, ty - 2, 28, 13);
+          ctx.fillStyle = m.kind === "ally" ? "#60a5fa" : "#facc15";
+          ctx.fillRect(h.x - 14, ty + 8, 28, 3);
+          ctx.fillStyle = "#111";
+          ctx.fillRect(h.x - 6, ty + 15, 3, 3);
+          ctx.fillRect(h.x + 3, ty + 15, 3, 3);
+          if (m.kind === "ally") {
+            ctx.fillStyle = "#93c5fd";
+            ctx.font = "bold 11px monospace";
+            ctx.fillText("PATRIOT!", h.x, ty - 8);
+          }
+          ctx.restore();
+        }
+      }
+    }
+
     // Obstacles
     for (const o of obstacles) {
       if (BP.genre === "flappy") {
@@ -1133,6 +1310,19 @@ export function compileBlueprintToHtml(rawBlueprint, opts = {}) {
           ctx.strokeRect(o.x, o.topY + o.gap, o.w, H - (o.topY + o.gap));
         }
       } else {
+        if (customObstacleFn) {
+          let drewOk = false;
+          try {
+            ctx.save();
+            customObstacleFn(ctx, o.x - o.r, o.y - o.r, o.r * 2, o.r * 2, false, BP, performance.now() * 0.001);
+            ctx.restore();
+            drewOk = true;
+          } catch {
+            ctx.restore();
+            customObstacleFn = null;
+          }
+          if (drewOk) continue;
+        }
         ctx.fillStyle = o.isBoss ? BP.palette.hazardGlow : BP.palette.hazard;
         ctx.beginPath();
         ctx.arc(o.x, o.y, o.r, 0, Math.PI * 2);
@@ -1197,12 +1387,34 @@ export function compileBlueprintToHtml(rawBlueprint, opts = {}) {
     }
     ctx.globalAlpha = 1;
 
-    drawHero();
+    if (BP.genre === "whack" && state === "PLAYING") {
+      ctx.save();
+      ctx.translate(player.x, player.y);
+      ctx.rotate(malletSwing > 0 ? -0.85 : 0.25);
+      ctx.fillStyle = "#92400e";
+      ctx.fillRect(-4, 0, 8, 34);
+      ctx.fillStyle = "#1e3a8a";
+      ctx.fillRect(-20, -14, 40, 20);
+      ctx.strokeStyle = "#facc15";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(-20, -14, 40, 20);
+      ctx.restore();
+    } else if (BP.genre !== "whack") {
+      drawHero();
+    }
 
     // HUD (crisp dark pills so SCORE / BEST never clash with bright obstacles)
     ctx.fillStyle = "rgba(7, 9, 15, 0.72)";
-    ctx.fillRect(10, 8, 175, 32);
+    ctx.fillRect(10, 8, 195, 32);
     ctx.fillRect(W - 150, 8, 140, 32);
+    if (BP.genre === "whack") {
+      ctx.fillRect(W / 2 - 75, 8, 150, 32);
+      ctx.fillStyle = whackTimer <= 7 ? "#f87171" : BP.palette.powerup;
+      ctx.font = "bold 20px monospace";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "top";
+      ctx.fillText("TIME: " + Math.ceil(whackTimer) + "s", W / 2, 14);
+    }
     ctx.fillStyle = BP.palette.text;
     ctx.font = "bold 20px monospace";
     ctx.textAlign = "left";

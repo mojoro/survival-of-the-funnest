@@ -53,7 +53,7 @@ export const VARIANT_TWISTS = [
 ];
 
 const BLUEPRINT_SCHEMA_DOC = `{
-  "genre": "flappy" | "arena" | "shooter",
+  "genre": "flappy" | "arena" | "shooter" | "whack",
   "artStyle": "default" | "pixel-16bit" | "pixel-8bit" | "cel-neon" | "noir-4color",
   "heroSprite": "bird" | "briefcase" | "rocket" | "coin",
   "obstacleTheme": "beam" | "pencil" | "pipe" | "spike",
@@ -73,8 +73,8 @@ const BLUEPRINT_SCHEMA_DOC = `{
     "twistRule": "Short 1-line description of the special twist (<= 88 chars)"
   },
   "copy": {
-    "scoreUnit": "1-word HUD unit like DEDUCTIONS, CREDITS, SCORE, GOLD",
-    "gameOverTitle": "Punchy themed game over headline like AUDITED! or BUSTED!",
+    "scoreUnit": "1-word HUD unit matching the prompt (e.g. SMASHED, SCORE, GOLD, POINTS)",
+    "gameOverTitle": "Punchy themed game over headline matching the prompt",
     "gameOverQuip": "Funny 1-line themed game over quip (<= 88 chars)"
   },
   "palette": {
@@ -109,6 +109,7 @@ Your job is to design a creative, hilarious, genuinely fun Game Blueprint JSON t
 RULES:
 1. Return ONLY a valid JSON object matching the exact schema below. No markdown explanation outside the JSON.
 2. Pick the best matching "genre":
+   - "whack" for whack-a-mole, smashing, bonking, or pop-up target ideas
    - "flappy" for flying/jumping/pipe-dodging ideas (e.g. Flappy Bird twists)
    - "arena" for top-down dodging/collecting/survival ideas
    - "shooter" for blasting/defending/space-invader ideas

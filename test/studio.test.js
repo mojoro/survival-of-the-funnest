@@ -67,7 +67,7 @@ test("blueprint compiler clamps out-of-range physics and produces valid self-con
   assert.ok(wild.physics.scrollSpeed >= 210, "scrollSpeed must be clamped to px/sec");
   assert.ok(wild.physics.flapVelocity <= -340, "flapVelocity must be clamped to px/sec");
 
-  for (const genre of ["flappy", "arena", "shooter"]) {
+  for (const genre of ["flappy", "arena", "shooter", "whack"]) {
     const html = compileBlueprintToHtml({ ...SAMPLE_BLUEPRINT_V1, genre });
     const check = runStaticPlayabilityCheck(html);
     assert.equal(check.passed, true, `compiled ${genre} build should pass static playability checks`);
