@@ -1,4 +1,5 @@
 import { getConfig } from "./config.js";
+import { extractBlueprintJson } from "./game-engine.js";
 import { extractHtmlDocument } from "./smoke-check.js";
 
 async function probeEndpoint(baseUrl, preferredModel, timeoutMs = 4500) {
@@ -156,6 +157,80 @@ export async function generateHtmlWithNosana(
   }
   return {
     html,
+    model,
+    endpointUrl: url,
+  };
+}
+
+/**
+ * Calls Nosana open-model endpoint to produce a structured JSON Game Blueprint
+ * that compiles into our proven 60fps arcade engine kernel.
+ */
+export async function generateBlueprintWithNosana(
+  messages,
+  { temperature = 0.75, maxTokens = 2048, timeoutMs = 90000, endpointIndex = 0 } = {},
+) {
+  const cfg = getConfig();
+  const health = await checkNosanaHealth({ timeoutMs: 6000 });
+  if (!health.online) {
+    throw new Error(`Nosana endpoint not ready yet: ${health.detail}`);
+  }
+
+  const onlineEndpoints = health.endpoints.filter((e) => e.online);
+  const chosen = onlineEndpoints[endpointIndex % onlineEndpoints.length];
+  const { url, model } = chosen;
+  let rawContent = "";
+
+  if (cfg.nosanaDisableThink) {
+    try {
+      const res = await fetch(`${url}/api/chat`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model,
+          messages,
+          stream: false,
+          think: false,
+          format: "json",
+          options: {
+            temperature,
+            num_predict: maxTokens,
+          },
+        }),
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        rawContent = data?.message?.content || "";
+      }
+    } catch {
+      // Fall through to OpenAI-compatible route
+    }
+  }
+
+  if (!rawContent) {
+    const res = await fetch(`${url}/v1/chat/completions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model,
+        messages,
+        temperature,
+        max_tokens: maxTokens,
+      }),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!res.ok) {
+      const body = await res.text().catch(() => "");
+      throw new Error(`Nosana blueprint HTTP ${res.status}: ${body.slice(0, 240)}`);
+    }
+    const data = await res.json();
+    rawContent = data?.choices?.[0]?.message?.content || "";
+  }
+
+  const blueprint = extractBlueprintJson(rawContent);
+  return {
+    blueprint,
     model,
     endpointUrl: url,
   };

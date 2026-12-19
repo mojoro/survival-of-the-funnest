@@ -3,25 +3,25 @@ export const STYLE_PRESETS = {
     id: "default",
     label: "Arcade Crisp",
     directive:
-      "Clean modern arcade aesthetic with high-contrast geometric graphics, subtle glow accents, juicy particle bursts, and crisp readable HUD typography.",
+      "Clean modern arcade palette with deep slate/navy background, bright high-contrast hero, crisp glowing hazards, and vibrant collectible coins.",
   },
   "pixel-16bit": {
     id: "pixel-16bit",
     label: "16-Bit Pixel",
     directive:
-      "16-bit SNES/GBA retro pixel-art aesthetic: chunky crisp pixelated sprites drawn on an integer pixel grid (imageSmoothingEnabled = false), warm saturated 16-color palette, retro arcade HUD font, and scanline/bezel framing.",
+      "16-bit SNES/GBA retro pixel palette (rich indigo/cobalt sky, warm golden hero, crimson/magenta retro hazards, emerald pickups, chunky pixel sprites).",
   },
   "cel-neon": {
     id: "cel-neon",
     label: "Cel-Shaded Neon",
     directive:
-      "Bold cel-shaded anime/cyber-arcade aesthetic: thick ink outlines on every character and obstacle, vibrant electric cyan/magenta/amber flat color blocks, dramatic speed lines, and punchy hit-flash effects.",
+      "Electric cyber-anime neon palette (deep midnight violet background, electric cyan hero, hot magenta/rose hazards, acid-lime pickups, bold outlines).",
   },
   "noir-4color": {
     id: "noir-4color",
     label: "4-Color Noir",
     directive:
-      "Stylized 4-color noir aesthetic (deep ink black, warm paper cream, slate gray, and a single crimson/gold accent): dramatic shadows, graphic novel contrast, rain/film-grain atmosphere, and stark minimalist HUD.",
+      "Stark graphic-novel 4-color noir palette (ink black & charcoal background, stark white hero, single crimson red hazards, amber gold power-ups).",
   },
 };
 
@@ -29,44 +29,91 @@ export const VARIANT_TWISTS = [
   {
     label: "Variant A — Classic Arcade",
     stylePreset: "default",
-    twist: "Fast, tight, immediate arcade mechanics with escalating difficulty and juicy visual feedback.",
+    preferredGenre: null,
+    twist: "Classic tight arcade feel with oscillating hazards, a lifesaving Shield power-up, and witty theme copy.",
   },
   {
-    label: "Variant B — Stylistic Twist",
+    label: "Variant B — Neon Turbo Twist",
     stylePreset: "cel-neon",
-    twist: "A bolder creative interpretation of the theme with a clever risk-reward mechanic, power-ups, and vibrant cel-shaded neon visuals.",
+    preferredGenre: null,
+    twist: "Higher-energy cyber-neon take with sweeping/boss hazard waves, Magnet or Double-Score power-up, and punchier pace.",
   },
   {
-    label: "Variant C — Retro Tactical",
+    label: "Variant C — 16-Bit Retro Remix",
     stylePreset: "pixel-16bit",
-    twist: "16-bit pixel-art take with tighter timing, distinct enemy/obstacle patterns, and retro arcade charm.",
+    preferredGenre: null,
+    twist: "Retro 16-bit pixel edition with Slow-Mo or Shield power-up and tighter arcade challenge.",
   },
 ];
 
-export function buildGenerateMessages({ prompt, variantLabel, twist, stylePreset = "default" }) {
+const BLUEPRINT_SCHEMA_DOC = `{
+  "genre": "flappy" | "arena" | "shooter",
+  "artStyle": "default" | "pixel-16bit" | "cel-neon" | "noir-4color",
+  "title": "Short punchy game title (<= 36 chars)",
+  "subtitle": "1-line witty hook explaining the objective (<= 72 chars)",
+  "heroLabel": "Name of player character (<= 20 chars)",
+  "hazardLabel": "Name of obstacles/enemies (<= 20 chars)",
+  "collectibleLabel": "Name of collectible items (<= 20 chars)",
+  "collectibleSymbol": "1-2 char symbol like $, ★, ♥, ₿, ⚡",
+  "powerupLabel": "Name of powerup (<= 20 chars)",
+  "mechanics": {
+    "powerupType": "shield" | "magnet" | "slowmo" | "doubleScore",
+    "hazardMode": "classic" | "oscillating" | "sweeping" | "boss_wave",
+    "collectibleValue": 1..5,
+    "twistRule": "Short 1-line description of the special twist (<= 88 chars)"
+  },
+  "copy": {
+    "scoreUnit": "1-word HUD unit like DEDUCTIONS, CREDITS, SCORE, GOLD",
+    "gameOverTitle": "Punchy themed game over headline like AUDITED! or BUSTED!",
+    "gameOverQuip": "Funny 1-line themed game over quip (<= 88 chars)"
+  },
+  "palette": {
+    "bgTop": "#hex",
+    "bgBottom": "#hex",
+    "grid": "rgba(r,g,b,0.12)",
+    "hero": "#hex",
+    "heroAccent": "#hex",
+    "hazard": "#hex",
+    "hazardGlow": "#hex",
+    "collectible": "#hex",
+    "powerup": "#hex",
+    "text": "#hex"
+  },
+  "physics": {
+    "gravity": 1000..1400,
+    "flapVelocity": -430..-350,
+    "scrollSpeed": 220..310,
+    "gapSize": 148..185,
+    "playerSpeed": 300..420,
+    "spawnRate": 1.0..1.7,
+    "difficultyRamp": 0.03..0.07
+  }
+}`;
+
+export function buildBlueprintMessages({ prompt, variantLabel, twist, stylePreset = "default" }) {
   const style = STYLE_PRESETS[stylePreset] || STYLE_PRESETS.default;
 
-  const system = `You are an elite indie HTML5 game developer building a complete, genuinely fun, immediately playable browser game in a SINGLE self-contained HTML file.
+  const system = `You are an elite indie game designer and art director for "Survival of the Funnest".
+Your job is to design a creative, hilarious, genuinely fun Game Blueprint JSON that compiles into a 60fps HTML5 arcade engine.
 
-HARD REQUIREMENTS (your game is automatically eliminated if any fail):
-1. Return ONLY a complete, valid HTML5 document starting with <!DOCTYPE html> and ending with </html>. No explanation before or after.
-2. ZERO external dependencies: no CDN scripts, no external CSS, no external fonts, no external images or audio URLs. Draw everything with HTML5 Canvas 2D (and optional Web Audio API beeps synthesized in JS).
-3. Must be genuinely playable and visually vibrant on load:
-   - Responsive centered <canvas> (800x500) with rich, colorful drawn graphics (sky/background, distinct hero sprite, themed obstacles, collectibles, particles).
-   - START IN A "READY" TITLE STATE (gravity/hazards paused until first Space/Enter/Click!) showing the rendered scene, hero character, bold game title, 1-line controls hint, and "PRESS SPACE / CLICK TO PLAY" so the game never insta-kills the player on load. ALWAYS invoke your draw/loop immediately on page load so the initial canvas is vibrant and never black.
-   - Responsive keyboard controls (Arrow keys / WASD / Space) AND mouse/pointer/click support.
-   - Clear score + best score HUD, real collision/lose state ("Game Over" overlay with final score + Restart button / Space), and smooth requestAnimationFrame loop with clamped delta time (dt <= 0.05).
-4. Zero JavaScript syntax errors, zero uncaught runtime errors, zero undefined variables.
-5. CRITICAL LENGTH BUDGET: Keep CSS ultra-compact (<= 12 lines) and TOTAL file compact (~130–200 lines, concise clean JS, no multi-line comments) so the full file ALWAYS finishes cleanly with </script></body></html>. Never leave tags unclosed.
-6. Use this tight structure:
-<!DOCTYPE html><html><head><meta charset="utf-8"><title>Game Title</title><style>/* <=12 lines */</style></head><body><canvas id="c" width="800" height="500"></canvas><script>/* complete playable game */</script></body></html>`;
+RULES:
+1. Return ONLY a valid JSON object matching the exact schema below. No markdown explanation outside the JSON.
+2. Pick the best matching "genre":
+   - "flappy" for flying/jumping/pipe-dodging ideas (e.g. Flappy Bird twists)
+   - "arena" for top-down dodging/collecting/survival ideas
+   - "shooter" for blasting/defending/space-invader ideas
+3. Make the theme, title, copy, palette, powerup, hazardMode, and physics feel distinctly crafted for the prompt and variant twist.
+4. Keep all physics values strictly within the schema ranges (units are pixels/second).
+
+SCHEMA:
+${BLUEPRINT_SCHEMA_DOC}`;
 
   const user = `Game Idea: "${prompt}"
 Variant: ${variantLabel || "Variant A"}
-Creative Direction: ${twist || "Make it immediately fun, responsive, and memorable."}
-Visual Style (${style.label}): ${style.directive}
+Variant Direction: ${twist || "Make it immediately fun and memorable."}
+Target Art Style (${style.id} — ${style.label}): ${style.directive}
 
-Write the complete single-file index.html now.`;
+Return ONLY the complete JSON blueprint now.`;
 
   return [
     { role: "system", content: system },
@@ -74,33 +121,37 @@ Write the complete single-file index.html now.`;
   ];
 }
 
-export function buildRefineMessages({ prompt, baseHtml, feedback, stylePreset }) {
+export function buildRefineBlueprintMessages({ prompt, baseBlueprint, feedback, stylePreset }) {
   const style = stylePreset && STYLE_PRESETS[stylePreset] ? STYLE_PRESETS[stylePreset] : null;
 
-  const system = `You are an elite indie HTML5 game developer refining an existing playable single-file HTML5 Canvas game.
+  const system = `You are an elite indie game designer refining an existing Game Blueprint JSON based on player feedback.
 
-HARD REQUIREMENTS:
-1. Return ONLY the complete, updated single-file HTML5 document starting with <!DOCTYPE html> and ending with </html>. No commentary.
-2. ZERO external dependencies (no external scripts, fonts, images, or CSS URLs).
-3. PRESERVE the game's core theme, visual richness, and working mechanics (READY title state before first click/Space, working controls, score HUD, game-over state, instant restart) while visibly implementing the requested feature and/or art-style overhaul. Never replace the game with an empty grid.
-4. Zero syntax errors or runtime exceptions. Keep CSS compact (<=15 lines) and total file crisp (~150-240 lines) so </script></body></html> ALWAYS completes cleanly.`;
+RULES:
+1. Return ONLY a complete, valid JSON object matching the schema below. No commentary.
+2. Clearly apply the player's requested gameplay, difficulty, mechanic, copy, or visual style changes while preserving the core identity of the game.
+3. Keep all physics numbers strictly inside the schema's pixels/second ranges.
 
-  const styleBlock = style
-    ? `\nRequested Visual Style Overhaul (${style.label}): ${style.directive}`
+SCHEMA:
+${BLUEPRINT_SCHEMA_DOC}`;
+
+  const styleLine = style
+    ? `\nMandatory Art Style Overhaul: set "artStyle": "${style.id}" and update "palette" to match: ${style.directive}`
     : "";
 
   const user = `Original Game Idea: "${prompt}"
-Requested Refinement: "${feedback || "Polish visuals, game feel, and responsiveness."}"${styleBlock}
+Player Refinement Feedback: "${feedback || "Make the gameplay punchier and more rewarding."}"${styleLine}
 
-Here is the current working index.html to evolve:
-\`\`\`html
-${baseHtml}
-\`\`\`
+Current Working Blueprint JSON:
+${JSON.stringify(baseBlueprint, null, 2)}
 
-Return the complete improved index.html now.`;
+Return ONLY the updated JSON blueprint now.`;
 
   return [
     { role: "system", content: system },
     { role: "user", content: user },
   ];
 }
+
+// Keep legacy exports for compatibility if referenced elsewhere
+export const buildGenerateMessages = buildBlueprintMessages;
+export const buildRefineMessages = buildRefineBlueprintMessages;
