@@ -1,0 +1,18 @@
+<!DOCTYPE html><html><body style="margin:0;background:#222;color:#fff"><p id="controls">Controls: SPACE or click = flap. R = restart.</p><canvas id="c" width="800" height="600"></canvas><script>
+// Minimal flappy-style fixture publishing the same hook as src/game-engine.js.
+// ?noSpawn=1 disables obstacles (negative fixture for the spawn/progression gate).
+// ?frozenRestart=1: restart from GAMEOVER flips state to PLAYING but keeps the score and freezes the world.
+// ?ignoreInput=1: Space/click start and restart the game, but flaps do nothing (the bird just bounces under gravity).
+const q=new URLSearchParams(location.search),noSpawn=q.has('noSpawn'),frozenRestart=q.has('frozenRestart'),ignoreInput=q.has('ignoreInput');let frozen=false;
+const c=document.getElementById('c'),x=c.getContext('2d');let st='READY',y=300,vy=0,score=0,t=0,spawn=0,obs=[],last=performance.now();
+function reset(){if(frozenRestart&&st==='GAMEOVER'){st='PLAYING';frozen=true;return;}st='PLAYING';y=300;vy=0;score=0;t=0;spawn=1;obs=[];}
+function act(){if(st==='PLAYING'){if(!frozen&&!ignoreInput)vy=-300;}else reset();}
+addEventListener('keydown',e=>{if(e.code==='Space'||e.code.startsWith('Arrow'))e.preventDefault();if(e.code==='Space'||e.code==='ArrowUp')act();if(e.code==='KeyR'&&st==='GAMEOVER')reset();});
+c.addEventListener('pointerdown',act);
+function f(n){const dt=Math.min(.05,(n-last)/1000);last=n;
+if(st==='PLAYING'&&!frozen){t+=dt;vy+=600*dt;y+=vy*dt;spawn-=dt;if(!noSpawn&&spawn<=0){obs.push({x:800,gy:150+Math.random()*250});spawn=1.4;}
+for(const o of obs){o.x-=200*dt;if(!o.passed&&o.x<100){o.passed=true;score++;}}obs=obs.filter(o=>o.x>-60);if(ignoreInput){if(y>570){y=570;vy=-Math.abs(vy)*0.9;}if(t>12)st='GAMEOVER';}else if(t>2&&(y>590||y<0))st='GAMEOVER';}
+x.fillStyle='#48c';x.fillRect(0,0,800,600);x.fillStyle='#2a2';for(const o of obs){x.fillRect(o.x,0,50,o.gy);x.fillRect(o.x,o.gy+180,50,600);}
+x.fillStyle='#fd0';x.fillRect(100,y-10,20,20);x.fillStyle='#fff';x.font='30px sans-serif';x.fillText(st==='READY'?'Press SPACE':st==='GAMEOVER'?'GAME OVER '+score:'Score '+score,300,50);
+window.__GAME_STATE__={state:st,score,playerX:110,playerY:Math.round(y),obstacleCount:obs.length};requestAnimationFrame(f);}requestAnimationFrame(f);
+</script></body></html>
