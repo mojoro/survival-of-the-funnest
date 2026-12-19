@@ -1,0 +1,20 @@
+{
+  "name": "survival-of-the-funnest",
+  "version": "0.1.0",
+  "description": "Multiplayer AI game studio: propose a game in Alook, generate playable HTML5 variants via Nosana, boot & smoke-test in isolated Daytona sandboxes, refine iteratively, and adopt immutable winners.",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node src/server.js",
+    "studio": "node src/cli.js",
+    "test": "node --test test/*.test.js"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "dependencies": {
+    "@daytonaio/sdk": "^0.242.0",
+    "playwright-core": "^1.66.1"
+  }
+}
