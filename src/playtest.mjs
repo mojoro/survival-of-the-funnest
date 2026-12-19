@@ -88,7 +88,10 @@ export async function playtest(url, { outDir = "playtest-out", tag = "pt", hookl
   const clickCanvas = async () => { const c = await page.$("canvas"); const b = c && (await c.boundingBox()); if (b) await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2); };
   const startInput = async () => { await page.keyboard.press("Space"); await sleep(150); const s = await state(); if (s && s.state !== "playing") { await clickCanvas(); await sleep(150); } };
   // Keep the player alive like a minimal human would (flap when below mid-height) for `ms`.
-  const keepAlive = async (ms, H = 600) => { const t = Date.now(); while (Date.now() - t < ms) { const c = await state(); if (c?.state === "playing" && c.y > H * 0.55) await page.keyboard.press("Space"); await sleep(60); } };
+  // Minimal human-like bot: flap whenever the player drops below `flapLine` (its READY spawn height, which the
+  // engine puts at a safe mid-level), so progression can actually be observed instead of dying to gravity.
+  let flapLine = null;
+  const keepAlive = async (ms) => { const t = Date.now(); while (Date.now() - t < ms) { const c = await state(); if (c?.state === "playing" && c.y > flapLine) await page.keyboard.press("Space"); await sleep(50); } };
   const waitState = async (want, ms) => { const t0 = Date.now(); let s; while (Date.now() - t0 < ms) { s = await state(); if (s?.state === want) return s; await sleep(100); } return s; };
 
   try {
@@ -100,6 +103,8 @@ export async function playtest(url, { outDir = "playtest-out", tag = "pt", hookl
 
     const s0 = await state();
     if (useHook && !s0) useHook = false; // auto-fallback when the page has no hook
+    const canvasH = await page.evaluate(() => { const c = [...document.querySelectorAll("canvas")].sort((a, b) => b.width * b.height - a.width * a.height)[0]; return c ? c.height : 600; }).catch(() => 600);
+    flapLine = Number.isFinite(s0?.y) ? s0.y : canvasH * 0.45;
     mode = useHook ? "hook" : "hookless";
     add("state_hook", true, useHook ? `__GAME_STATE__ ${JSON.stringify(s0)}` : hookless ? "hookless mode forced" : "window.__GAME_STATE__ missing → hookless mode", !useHook);
 
@@ -138,8 +143,7 @@ export async function playtest(url, { outDir = "playtest-out", tag = "pt", hookl
       const c2 = changed(a, await pixels()); add("input_changes_player_motion", c2 > 0.003, `${(c2 * 100).toFixed(1)}% pixels changed (pixel-only, hookless)`);
     }
 
-    const canvasH = await page.evaluate(() => { const c = [...document.querySelectorAll("canvas")].sort((a, b) => b.width * b.height - a.width * a.height)[0]; return c ? c.height : 600; }).catch(() => 600);
-    if (useHook) await keepAlive(800, canvasH); else await sleep(800);
+    if (useHook) await keepAlive(800); else await sleep(800);
     const s3 = await state();
     if (useHook) add("no_instant_game_over", s3?.state === "playing", `~1.8s after start: ${s3?.raw}`);
     else add("no_instant_game_over", true, "needs hook", true);
@@ -150,14 +154,13 @@ export async function playtest(url, { outDir = "playtest-out", tag = "pt", hookl
     const scores = []; const ents = []; let firstSpawnMs = null; const rightDiffs = []; let prevRight = await pixels("right");
     // Input: with the hook, a keep-alive controller (primary input whenever the player is below mid-height,
     // plus periodic arrow taps) so score/progression can actually be observed; hookless = fixed key cycle.
-    const H = canvasH;
     const seq = ["Space", "ArrowUp", "ArrowLeft", "ArrowRight", "Space", "ArrowDown"];
     const t0 = Date.now(); let i = 0;
     while (Date.now() - t0 < 10000) {
       i++;
       const cur = useHook ? await state() : null;
       if (cur && cur.state === "playing" && Number.isFinite(cur.y)) {
-        if (cur.y > H * 0.55) await page.keyboard.press("Space");
+        if (cur.y > flapLine) await page.keyboard.press("Space");
         if (i % 8 === 0) { const k = i % 16 ? "ArrowLeft" : "ArrowRight"; await page.keyboard.down(k); await sleep(80); await page.keyboard.up(k); }
         await sleep(60);
       } else {
@@ -175,7 +178,7 @@ export async function playtest(url, { outDir = "playtest-out", tag = "pt", hookl
           scores.push(s.score); ents.push(s.entities);
           if (firstSpawnMs === null && s.entities >= 1) firstSpawnMs = Date.now() - playStart;
         }
-        if (s.state === "over") { restarts++; await shot("over-soak"); await page.keyboard.press("Space"); await sleep(200); }
+        if (s.state === "over") { scores.push(s.score); restarts++; await shot("over-soak"); await page.keyboard.press("Space"); await sleep(200); }
       }
     }
     const alive = await page.evaluate(() => 1).catch(() => 0);
@@ -187,7 +190,23 @@ export async function playtest(url, { outDir = "playtest-out", tag = "pt", hookl
       add("obstacles_spawn", fe.length && Math.max(...fe) >= 1, fe.length ? `max obstacleCount ${Math.max(...fe)}, first spawn ~${firstSpawnMs ?? "never"}ms after start` : "obstacleCount missing");
       add("obstacles_keep_coming", new Set(fe).size >= 2, `distinct obstacleCount values seen: ${[...new Set(fe)].slice(0, 8).join(",")}`);
       const fs_ = scores.filter(Number.isFinite);
-      add("score_progresses", fs_.length && Math.max(...fs_) > Math.min(...fs_), fs_.length ? `score ${Math.min(...fs_)}..${Math.max(...fs_)}` : "no numeric score");
+      let progressed = fs_.length && Math.max(...fs_) > Math.min(...fs_);
+      let probeNote = "";
+      if (!progressed && fs_.length) {
+        // Extended score probe (up to 20s, restarts allowed): rules out bot deaths before the first obstacle is cleared.
+        const tp = Date.now(); let best = Math.max(...fs_), deaths = 0;
+        while (Date.now() - tp < 20000 && best <= Math.min(...fs_)) {
+          const c = await state();
+          if (c?.state === "over") { deaths++; best = Math.max(best, c.score); await sleep(300); await page.keyboard.press("Space"); continue; }
+          if (c?.state !== "playing") { await page.keyboard.press("Space"); await sleep(150); continue; }
+          best = Math.max(best, c.score);
+          if (c.y > flapLine) await page.keyboard.press("Space");
+          await sleep(50);
+        }
+        progressed = best > Math.min(...fs_);
+        probeNote = `; extended probe ${((Date.now() - tp) / 1000).toFixed(1)}s, ${deaths} deaths, best ${best}`;
+      }
+      add("score_progresses", progressed, fs_.length ? `score ${Math.min(...fs_)}..${Math.max(...fs_)}${probeNote}` : "no numeric score");
     } else {
       const moving = rightDiffs.filter((x) => x > 0.003).length;
       add("obstacles_spawn", moving >= rightDiffs.length * 0.3, `heuristic: right-side canvas changed in ${moving}/${rightDiffs.length} samples (hookless)`);
