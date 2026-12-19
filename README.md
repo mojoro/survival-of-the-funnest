@@ -57,11 +57,12 @@ A 9B open model writing a whole game from scratch often produces something that 
 - `sandbox.getPreviewLink(8080)` gives the public, shareable, playable URL, which is then checked for HTTP 200 from outside.
 - Failed or eliminated builds are deleted right away, and `cleanup` deletes every sandbox the store knows about, so no credits are left burning.
 
-### Alook: chat control plane (`src/alook-post.js`)
+### Alook: chat control plane (`src/alook-post.js`, `src/alook-worker.js`)
 - `npm run studio -- generate --prompt "..." --post-to <channel>` posts a round summary with a live preview link per survivor to an Alook channel, plus a **voting card** (`--ask`) when 2+ variants survive.
-- Requires the `ALOOK_CLI` env var (set by the Alook agent runtime). Agents in the team's `brainstorm` / `refinement` / `adoption` channels drive the same CLI commands.
+- `npm run alook-worker` runs an autonomous watcher across `brainstorm` → `refinement` → `adoption` forum channels: new brainstorm posts trigger generation + a `--ask` Promote card, selections open clean short-title refinement posts leading with the live preview URL, feedback replies spawn `v(N+1)` + an Adopt card, and Adopt publishes the immutable release + `.html` source to `adoption`.
+- Requires the `ALOOK_CLI` env var (set by the Alook agent runtime).
 
-## Playability verification (17–18 checks per build)
+## Playability verification (18–19 checks per build)
 
 Builds count as **ready** only if every Daytona and browser check passes, along with the critical static checks.
 
@@ -69,7 +70,7 @@ Builds count as **ready** only if every Daytona and browser check passes, along 
 |---|---|
 | Static (`src/smoke-check.js`) | `non_empty_html`, `self_contained` (no external CDN), `visual_surface`, `has_script`, `js_syntax_valid` (`vm.Script` compile), `controls_wired`, `game_loop`, `score_and_endstate` |
 | Daytona (`src/daytona.js`) | `sandbox_upload`, `sandbox_js_check` (`node --check` in sandbox), `sandbox_http_200`, `public_preview_url` |
-| Headless Chromium on the live preview (`src/browser-check.js`, `playwright-core`) | `canvas_non_blank` (≥3 color buckets), `ready_persists` (no auto-death while idle), `controls_start_and_move` (Space starts play and the player moves), `gameover_reachable` (flappy only), `restart_second_run`, `browser_no_errors` (0 uncaught page errors), plus a PNG thumbnail |
+| Headless Chromium on the live preview (`src/browser-check.js`, `playwright-core`) | `canvas_non_blank` (≥3 color buckets), `ready_persists` (no auto-death while idle), `controls_start_and_move` (Space starts play and the player moves), `obstacles_spawned` (active obstacles > 0 after play start), `gameover_reachable` (flappy only), `restart_second_run`, `browser_no_errors` (0 uncaught page errors), plus a PNG thumbnail |
 
 The browser stage needs a local Chrome/Chromium (looked up at common macOS/Linux paths, or set `CHROME_PATH`). If none is found, the browser stage is **skipped** and reported as such.
 
@@ -125,6 +126,7 @@ npm run studio -- promote --game <gameId>
 npm run studio -- refine  --game <gameId> --version 1 --feedback "Turn the beams into pencils" --style pixel-16bit
 npm run studio -- adopt   --game <gameId> --version 2 --note "Crowd favorite"
 npm run studio -- cleanup                                   # delete all tracked Daytona sandboxes
+npm run alook-worker                                        # watch brainstorm -> refinement -> adoption autonomously
 ```
 
 Art-style presets: `default` (Arcade Crisp), `pixel-16bit` (16-Bit Pixel), `cel-neon` (Cel-Shaded Neon), `noir-4color` (4-Color Noir).

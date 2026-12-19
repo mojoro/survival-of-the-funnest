@@ -8,7 +8,7 @@
  */
 
 export const VALID_GENRES = ["flappy", "arena", "shooter"];
-export const VALID_ART_STYLES = ["default", "pixel-16bit", "cel-neon", "noir-4color"];
+export const VALID_ART_STYLES = ["default", "pixel-16bit", "pixel-8bit", "cel-neon", "noir-4color"];
 export const VALID_POWERUPS = ["shield", "magnet", "slowmo", "doubleScore"];
 export const VALID_HAZARD_MODES = ["classic", "oscillating", "sweeping", "boss_wave"];
 export const VALID_HERO_SPRITES = ["bird", "briefcase", "rocket", "coin"];
@@ -55,6 +55,18 @@ const STYLE_DEFAULT_PALETTES = {
     collectible: "#38b764",
     powerup: "#41a6f6",
     text: "#f4f4f4",
+  },
+  "pixel-8bit": {
+    bgTop: "#1e40af",
+    bgBottom: "#38bdf8",
+    grid: "rgba(255,255,255,0.10)",
+    hero: "#facc15",
+    heroAccent: "#ffffff",
+    hazard: "#dc2626",
+    hazardGlow: "#f97316",
+    collectible: "#22c55e",
+    powerup: "#fef08a",
+    text: "#ffffff",
   },
   "cel-neon": {
     bgTop: "#090218",
@@ -205,7 +217,7 @@ export function compileBlueprintToHtml(rawBlueprint, opts = {}) {
   body {
     background: #07090f;
     color: ${bp.palette.text};
-    font-family: ${bp.artStyle === "pixel-16bit" ? '"Courier New", monospace' : '-apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif'};
+    font-family: ${bp.artStyle === "pixel-16bit" || bp.artStyle === "pixel-8bit" ? '"Courier New", monospace' : '-apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif'};
     min-height: 100vh;
     display: flex;
     flex-direction: column;
@@ -242,10 +254,10 @@ export function compileBlueprintToHtml(rawBlueprint, opts = {}) {
   canvas {
     width: 100%;
     aspect-ratio: 800 / 500;
-    border-radius: ${bp.artStyle === "pixel-16bit" ? "4px" : "14px"};
-    border: ${bp.artStyle === "cel-neon" ? "3px solid " + bp.palette.hero : "2px solid rgba(255,255,255,0.18)"};
+    border-radius: ${bp.artStyle === "pixel-16bit" || bp.artStyle === "pixel-8bit" ? "2px" : "14px"};
+    border: ${bp.artStyle === "cel-neon" ? "3px solid " + bp.palette.hero : bp.artStyle === "pixel-8bit" ? "4px solid " + bp.palette.text : "2px solid rgba(255,255,255,0.18)"};
     box-shadow: 0 18px 60px rgba(0,0,0,0.65)${bp.artStyle === "cel-neon" ? ", 0 0 28px " + bp.palette.hazardGlow + "55" : ""};
-    image-rendering: ${bp.artStyle === "pixel-16bit" ? "pixelated" : "auto"};
+    image-rendering: ${bp.artStyle === "pixel-16bit" || bp.artStyle === "pixel-8bit" ? "pixelated" : "auto"};
     cursor: pointer;
     display: block;
     background: ${bp.palette.bgTop};
@@ -273,7 +285,7 @@ export function compileBlueprintToHtml(rawBlueprint, opts = {}) {
   const ctx = canvas.getContext("2d");
   const W = canvas.width;
   const H = canvas.height;
-  if (BP.artStyle === "pixel-16bit") ctx.imageSmoothingEnabled = false;
+  if (BP.artStyle === "pixel-16bit" || BP.artStyle === "pixel-8bit") ctx.imageSmoothingEnabled = false;
 
   const hintEl = document.getElementById("controls-hint");
   hintEl.textContent = BP.genre === "flappy"
@@ -353,7 +365,7 @@ export function compileBlueprintToHtml(rawBlueprint, opts = {}) {
         vy: Math.sin(a) * sp,
         life: 0.35 + Math.random() * 0.35,
         maxLife: 0.7,
-        size: BP.artStyle === "pixel-16bit" ? 5 : 3 + Math.random() * 3,
+        size: BP.artStyle === "pixel-8bit" ? 7 : BP.artStyle === "pixel-16bit" ? 5 : 3 + Math.random() * 3,
         color,
       });
     }
@@ -1010,7 +1022,7 @@ export function compileBlueprintToHtml(rawBlueprint, opts = {}) {
     // Subtle grid or scanlines
     ctx.strokeStyle = BP.palette.grid;
     ctx.lineWidth = 1;
-    const step = BP.artStyle === "pixel-16bit" ? 32 : 48;
+    const step = BP.artStyle === "pixel-8bit" ? 24 : BP.artStyle === "pixel-16bit" ? 32 : 48;
     for (let x = 0; x < W; x += step) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
     for (let y = 0; y < H; y += step) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
 
@@ -1133,10 +1145,10 @@ export function compileBlueprintToHtml(rawBlueprint, opts = {}) {
       ctx.fillRect(0, 0, W, H);
     }
 
-    // Pixel scanlines overlay for 16-bit style
-    if (BP.artStyle === "pixel-16bit") {
-      ctx.fillStyle = "rgba(0,0,0,0.12)";
-      for (let y = 0; y < H; y += 4) ctx.fillRect(0, y, W, 1);
+    // Pixel scanlines overlay for 8-bit / 16-bit styles
+    if (BP.artStyle === "pixel-16bit" || BP.artStyle === "pixel-8bit") {
+      ctx.fillStyle = BP.artStyle === "pixel-8bit" ? "rgba(0,0,0,0.16)" : "rgba(0,0,0,0.12)";
+      for (let y = 0; y < H; y += BP.artStyle === "pixel-8bit" ? 6 : 4) ctx.fillRect(0, y, W, 2);
     }
 
     // Overlays

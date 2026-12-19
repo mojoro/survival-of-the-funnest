@@ -11,6 +11,12 @@ export const STYLE_PRESETS = {
     directive:
       "16-bit SNES/GBA retro pixel palette (rich indigo/cobalt sky, warm golden hero, crimson/magenta retro hazards, emerald pickups, chunky pixel sprites).",
   },
+  "pixel-8bit": {
+    id: "pixel-8bit",
+    label: "8-Bit Retro",
+    directive:
+      "Chunky NES / Game Boy 8-bit pixel aesthetic with limited high-contrast non-purple palette (e.g. bright NES cobalt sky blue or retro Game Boy forest green/amber), thick pixel borders, and bold retro HUD.",
+  },
   "cel-neon": {
     id: "cel-neon",
     label: "Cel-Shaded Neon",
@@ -48,7 +54,7 @@ export const VARIANT_TWISTS = [
 
 const BLUEPRINT_SCHEMA_DOC = `{
   "genre": "flappy" | "arena" | "shooter",
-  "artStyle": "default" | "pixel-16bit" | "cel-neon" | "noir-4color",
+  "artStyle": "default" | "pixel-16bit" | "pixel-8bit" | "cel-neon" | "noir-4color",
   "heroSprite": "bird" | "briefcase" | "rocket" | "coin",
   "obstacleTheme": "beam" | "pencil" | "pipe" | "spike",
   "title": "Short punchy game title (<= 36 chars)",

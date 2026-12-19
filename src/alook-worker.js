@@ -22,6 +22,7 @@ import { StudioStore } from "./store.js";
 
 export function detectStyleFromFeedback(text) {
   const s = String(text || "").toLowerCase();
+  if (/8[\s-]?bit|nes\b|game\s*boy/.test(s)) return "pixel-8bit";
   if (/16[\s-]?bit|pixel|retro|snes|gba/.test(s)) return "pixel-16bit";
   if (/noir|monochrome|black[\s&and]+white|4[\s-]?color/.test(s)) return "noir-4color";
   if (/neon|cel[\s-]?shaded|cyber|anime/.test(s)) return "cel-neon";
