@@ -1199,14 +1199,17 @@ export function compileBlueprintToHtml(rawBlueprint, opts = {}) {
 
     drawHero();
 
-    // HUD
+    // HUD (crisp dark pills so SCORE / BEST never clash with bright obstacles)
+    ctx.fillStyle = "rgba(7, 9, 15, 0.72)";
+    ctx.fillRect(10, 8, 175, 32);
+    ctx.fillRect(W - 150, 8, 140, 32);
     ctx.fillStyle = BP.palette.text;
     ctx.font = "bold 20px monospace";
     ctx.textAlign = "left";
     ctx.textBaseline = "top";
-    ctx.fillText(BP.scoreUnit + ": " + score, 18, 16);
+    ctx.fillText(BP.scoreUnit + ": " + score, 18, 14);
     ctx.textAlign = "right";
-    ctx.fillText("BEST: " + best, W - 18, 16);
+    ctx.fillText("BEST: " + best, W - 18, 14);
 
     if (shieldHits > 0 || powerTimer > 0) {
       ctx.textAlign = "center";
