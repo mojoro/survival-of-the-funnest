@@ -8,6 +8,7 @@
     "start": "node src/server.js",
     "dev": "node src/server.js",
     "studio": "node src/cli.js",
+    "alook-worker": "node src/alook-worker.js",
     "test": "node --test test/*.test.js"
   },
   "engines": {

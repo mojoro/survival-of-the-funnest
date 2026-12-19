@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { detectStyleFromFeedback, parseAdoptChoice, parsePromoteChoice } from "../src/alook-worker.js";
 import { compileBlueprintToHtml, extractBlueprintJson, normalizeBlueprint } from "../src/game-engine.js";
 import { GameStudioPipeline } from "../src/pipeline.js";
 import { extractHtmlDocument, runStaticPlayabilityCheck } from "../src/smoke-check.js";
@@ -193,4 +194,20 @@ test("failed browser lifecycle check eliminates variant and tears down its Dayto
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test("autonomous Alook worker parses style, promote, and adopt intents cleanly", () => {
+  assert.equal(detectStyleFromFeedback("Make it 16-bit pixel art with pencils"), "pixel-16bit");
+  assert.equal(detectStyleFromFeedback("Switch to 4-color noir rain"), "noir-4color");
+  assert.equal(detectStyleFromFeedback("Make it cel-shaded neon"), "cel-neon");
+  assert.equal(detectStyleFromFeedback("Speed up gravity slightly"), undefined);
+
+  const games = [
+    { id: "g1", title: "Flap & File", latestWorkingVersion: 1 },
+    { id: "g2", title: "TAX AVENGER", latestWorkingVersion: 2 },
+  ];
+  assert.equal(parsePromoteChoice("Promote Variant B — TAX AVENGER", games)?.id, "g2");
+  assert.equal(parsePromoteChoice("looks cool!", games), null);
+  assert.equal(parseAdoptChoice("Adopt v2", games[1]), 2);
+  assert.equal(parseAdoptChoice("Keep refining (reply with more tweaks)", games[1]), null);
 });
