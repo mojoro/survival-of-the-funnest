@@ -258,7 +258,7 @@ export class GameStudioPipeline {
           _stylePaletteUpdated: Boolean(gen.blueprint?.palette),
         },
         {
-          fallbackPrompt: game.prompt,
+          fallbackPrompt: `${game.prompt} ${feedback || ""}`,
           forceStyle: stylePreset || null,
         },
       );

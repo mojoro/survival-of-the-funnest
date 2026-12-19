@@ -110,17 +110,20 @@ export async function runBrowserPlayabilityCheck(previewUrl, { screenshotPath = 
         : "No __GAME_STATE__ hook; skipped state check",
     );
 
-    // 2. Press Space to start play and verify player responds
+    // 2. Press Space to start play, keep alive briefly so obstacles spawn, and verify player responds
     const startY = idleState?.playerY;
     await page.keyboard.press("Space");
-    await page.waitForTimeout(220);
+    await page.waitForTimeout(280);
     if (idleState?.genre === "arena" || idleState?.genre === "shooter") {
       await page.keyboard.down("ArrowRight");
-      await page.waitForTimeout(260);
+      await page.waitForTimeout(350);
       await page.keyboard.up("ArrowRight");
+      await page.waitForTimeout(450);
     } else {
       await page.keyboard.press("Space");
-      await page.waitForTimeout(160);
+      await page.waitForTimeout(300);
+      await page.keyboard.press("Space");
+      await page.waitForTimeout(250);
     }
 
     const playState = await readState();
@@ -137,6 +140,15 @@ export async function runBrowserPlayabilityCheck(previewUrl, { screenshotPath = 
       playState
         ? `state="${playState.state}", pos=(${playState.playerX},${playState.playerY}) vs start (${idleState?.playerX},${idleState?.playerY})`
         : "Canvas mutated after Space input",
+    );
+
+    const obstaclesSpawned = playState ? playState.obstacleCount > 0 : true;
+    add(
+      "obstacles_spawned",
+      obstaclesSpawned,
+      playState
+        ? `Active obstacles after play start: ${playState.obstacleCount}`
+        : "No state hook; skipped entity count",
     );
 
     // 3. Verify reachable Game Over + Restart into run #2 (flappy drops naturally in ~1.2s)

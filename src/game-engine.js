@@ -12,6 +12,7 @@ export const VALID_ART_STYLES = ["default", "pixel-16bit", "cel-neon", "noir-4co
 export const VALID_POWERUPS = ["shield", "magnet", "slowmo", "doubleScore"];
 export const VALID_HAZARD_MODES = ["classic", "oscillating", "sweeping", "boss_wave"];
 export const VALID_HERO_SPRITES = ["bird", "briefcase", "rocket", "coin"];
+export const VALID_OBSTACLE_THEMES = ["beam", "pencil", "pipe", "spike"];
 
 function clamp(val, min, max, fallback) {
   const n = Number(val);
@@ -114,11 +115,31 @@ export function normalizeBlueprint(raw = {}, { fallbackPrompt = "Arcade Survival
     : /tax|audit|office|irs|file|money|bank/i.test(`${raw.title || ""} ${fallbackPrompt}`)
       ? "briefcase"
       : "bird";
+  const rawObstacleTheme = String(raw.obstacleTheme || mech.obstacleTheme || "").trim();
+  const obstacleTheme = VALID_OBSTACLE_THEMES.includes(rawObstacleTheme)
+    ? rawObstacleTheme
+    : /pencil/i.test(`${raw.hazardLabel || ""} ${raw.twistRule || ""} ${mech.twistRule || ""} ${fallbackPrompt}`)
+      ? "pencil"
+      : "beam";
+
+  const rawPowerup = String(mech.powerupType || raw.powerupType || "").trim();
+  const rawPowerLabel = cleanStr(raw.powerupLabel, "Shield", 24);
+  const inferredPowerup = VALID_POWERUPS.includes(rawPowerup)
+    ? rawPowerup
+    : /magnet/i.test(rawPowerLabel)
+      ? "magnet"
+      : /slow|freeze|time/i.test(rawPowerLabel)
+        ? "slowmo"
+        : /double|2x|multi/i.test(rawPowerLabel)
+          ? "doubleScore"
+          : "shield";
+  const rawHazardMode = String(mech.hazardMode || raw.hazardMode || "").trim();
 
   return {
     genre,
     artStyle,
     heroSprite,
+    obstacleTheme,
     versionTag: cleanStr(raw.versionTag || "", "", 32),
     title: cleanStr(raw.title, fallbackPrompt.slice(0, 36), 44),
     subtitle: cleanStr(raw.subtitle, "Survive, score big, beat the odds", 80),
@@ -127,9 +148,9 @@ export function normalizeBlueprint(raw = {}, { fallbackPrompt = "Arcade Survival
     hazardLabel: cleanStr(raw.hazardLabel, "Hazard", 24),
     collectibleLabel: cleanStr(raw.collectibleLabel, "Bonus", 24),
     collectibleSymbol: cleanStr(raw.collectibleSymbol, "$", 3),
-    powerupLabel: cleanStr(raw.powerupLabel, "Shield", 24),
-    powerupType: VALID_POWERUPS.includes(mech.powerupType) ? mech.powerupType : "shield",
-    hazardMode: VALID_HAZARD_MODES.includes(mech.hazardMode) ? mech.hazardMode : "oscillating",
+    powerupLabel: rawPowerLabel,
+    powerupType: inferredPowerup,
+    hazardMode: VALID_HAZARD_MODES.includes(rawHazardMode) ? rawHazardMode : "oscillating",
     twistRule: cleanStr(mech.twistRule, "Speed escalates every 5 points — grab combos for bonus power!", 96),
     scoreUnit: cleanStr(copy.scoreUnit, "SCORE", 16).toUpperCase(),
     gameOverTitle: cleanStr(copy.gameOverTitle, "GAME OVER", 36).toUpperCase(),
@@ -912,6 +933,66 @@ export function compileBlueprintToHtml(rawBlueprint, opts = {}) {
     ctx.restore();
   }
 
+  function drawPencilObstacle(x, y, w, h, tipAtBottom) {
+    if (h <= 4) return;
+    const tipH = Math.min(34, Math.max(16, Math.floor(h * 0.28)));
+    const graphiteH = Math.max(6, Math.floor(tipH * 0.34));
+    const eraserH = Math.min(18, Math.max(0, h - tipH - 18));
+    const ferruleH = eraserH > 0 ? 7 : 0;
+    const bodyH = Math.max(4, h - tipH - eraserH - ferruleH);
+    const bodyY = tipAtBottom ? y + eraserH + ferruleH : y + tipH;
+
+    // Eraser + silver metal ferrule (at outer wall end)
+    if (eraserH > 0) {
+      const eY = tipAtBottom ? y : y + h - eraserH;
+      const fY = tipAtBottom ? y + eraserH : y + h - eraserH - ferruleH;
+      ctx.fillStyle = "#f472b6";
+      ctx.fillRect(x + 2, eY, w - 4, eraserH);
+      ctx.fillStyle = "#cbd5e1";
+      ctx.fillRect(x + 1, fY, w - 2, ferruleH);
+      ctx.fillStyle = "#64748b";
+      ctx.fillRect(x + 1, fY + Math.floor(ferruleH / 2), w - 2, 2);
+    }
+
+    // Yellow hexagonal wooden pencil barrel with 3 pixel ridges
+    ctx.fillStyle = "#eab308";
+    ctx.fillRect(x + 2, bodyY, w - 4, bodyH);
+    ctx.fillStyle = "#fde047";
+    ctx.fillRect(x + 5, bodyY, Math.floor((w - 10) * 0.36), bodyH);
+    ctx.fillStyle = "#ca8a04";
+    ctx.fillRect(x + w - Math.floor((w - 10) * 0.36) - 5, bodyY, Math.floor((w - 10) * 0.36), bodyH);
+    ctx.strokeStyle = "#18181b";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(x + 2, bodyY, w - 4, bodyH);
+
+    // Sharpened tan wood cone + graphite tip facing the gate!
+    const cx = x + w / 2;
+    const coneBaseY = tipAtBottom ? y + h - tipH : y + tipH;
+    const tipY = tipAtBottom ? y + h : y;
+    ctx.fillStyle = "#e8c39e";
+    ctx.beginPath();
+    ctx.moveTo(x + 2, coneBaseY);
+    ctx.lineTo(x + w - 2, coneBaseY);
+    ctx.lineTo(cx, tipY);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = "#18181b";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // Dark graphite point right at the gate edge
+    const ratio = graphiteH / tipH;
+    const gHalf = ((w - 4) / 2) * ratio;
+    const gBaseY = tipAtBottom ? tipY - graphiteH : tipY + graphiteH;
+    ctx.fillStyle = "#1f2937";
+    ctx.beginPath();
+    ctx.moveTo(cx - gHalf, gBaseY);
+    ctx.lineTo(cx + gHalf, gBaseY);
+    ctx.lineTo(cx, tipY);
+    ctx.closePath();
+    ctx.fill();
+  }
+
   function draw() {
     ctx.save();
     if (shake > 0) {
@@ -949,13 +1030,18 @@ export function compileBlueprintToHtml(rawBlueprint, opts = {}) {
     // Obstacles
     for (const o of obstacles) {
       if (BP.genre === "flappy") {
-        ctx.fillStyle = o.isBoss ? BP.palette.hazardGlow : BP.palette.hazard;
-        ctx.fillRect(o.x, 0, o.w, o.topY);
-        ctx.fillRect(o.x, o.topY + o.gap, o.w, H - (o.topY + o.gap));
-        ctx.strokeStyle = BP.artStyle === "cel-neon" ? "#000" : BP.palette.hazardGlow;
-        ctx.lineWidth = BP.artStyle === "cel-neon" ? 4 : 2;
-        ctx.strokeRect(o.x, 0, o.w, o.topY);
-        ctx.strokeRect(o.x, o.topY + o.gap, o.w, H - (o.topY + o.gap));
+        if (BP.obstacleTheme === "pencil") {
+          drawPencilObstacle(o.x, 0, o.w, o.topY, true);
+          drawPencilObstacle(o.x, o.topY + o.gap, o.w, H - (o.topY + o.gap), false);
+        } else {
+          ctx.fillStyle = o.isBoss ? BP.palette.hazardGlow : BP.palette.hazard;
+          ctx.fillRect(o.x, 0, o.w, o.topY);
+          ctx.fillRect(o.x, o.topY + o.gap, o.w, H - (o.topY + o.gap));
+          ctx.strokeStyle = BP.artStyle === "cel-neon" ? "#000" : BP.palette.hazardGlow;
+          ctx.lineWidth = BP.artStyle === "cel-neon" ? 4 : 2;
+          ctx.strokeRect(o.x, 0, o.w, o.topY);
+          ctx.strokeRect(o.x, o.topY + o.gap, o.w, H - (o.topY + o.gap));
+        }
       } else {
         ctx.fillStyle = o.isBoss ? BP.palette.hazardGlow : BP.palette.hazard;
         ctx.beginPath();

@@ -50,6 +50,7 @@ const BLUEPRINT_SCHEMA_DOC = `{
   "genre": "flappy" | "arena" | "shooter",
   "artStyle": "default" | "pixel-16bit" | "cel-neon" | "noir-4color",
   "heroSprite": "bird" | "briefcase" | "rocket" | "coin",
+  "obstacleTheme": "beam" | "pencil" | "pipe" | "spike",
   "title": "Short punchy game title (<= 36 chars)",
   "subtitle": "1-line witty hook explaining the objective (<= 72 chars)",
   "heroLabel": "Name of player character (<= 20 chars)",
