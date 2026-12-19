@@ -212,15 +212,19 @@ test("autonomous Alook worker parses style, promote, and adopt intents cleanly",
   assert.equal(parseAdoptChoice("Keep refining (reply with more tweaks)", games[1]), null);
 });
 
-test("sanitizeCanvasDrawHook allows pure Canvas2D drawing and blocks unsafe globals or broken syntax", () => {
+test("sanitizeCanvasDrawHook allows pure Canvas2D drawing, injects shorthand scope, and rejects broken/zero-draw hooks", () => {
   const safeHero = "ctx.fillStyle = '#facc15'; ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.fill();";
   const safeObs = "ctx.fillStyle = '#dc2626'; ctx.fillRect(x, y, w, h);";
+  const shorthandObs = "ctx.fillStyle = hazard; ctx.strokeStyle = hazardGlow; ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill();";
   assert.equal(sanitizeCanvasDrawHook(safeHero, "ctx, r, BP, t"), safeHero);
   assert.equal(sanitizeCanvasDrawHook(safeObs, "ctx, x, y, w, h, tipAtBottom, BP, t"), safeObs);
+  assert.equal(sanitizeCanvasDrawHook(shorthandObs, "ctx, x, y, w, h, tipAtBottom, BP, t"), shorthandObs);
 
   assert.equal(sanitizeCanvasDrawHook("fetch('https://evil.example')", "ctx, r, BP, t"), "");
   assert.equal(sanitizeCanvasDrawHook("document.body.innerHTML = ''", "ctx, r, BP, t"), "");
   assert.equal(sanitizeCanvasDrawHook("ctx.fillRect(0, 0, ", "ctx, r, BP, t"), "");
+  assert.equal(sanitizeCanvasDrawHook("ctx.fillStyle = unknownUndefinedVar; ctx.fillRect(x, y, w, h);", "ctx, x, y, w, h, tipAtBottom, BP, t"), "");
+  assert.equal(sanitizeCanvasDrawHook("const x = 1 + 2;", "ctx, r, BP, t"), "");
 
   const html = compileBlueprintToHtml({
     ...SAMPLE_BLUEPRINT_V1,
@@ -231,4 +235,37 @@ test("sanitizeCanvasDrawHook allows pure Canvas2D drawing and blocks unsafe glob
   assert.equal(check.passed, true);
   assert.ok(html.includes("customHeroFn"));
   assert.ok(html.includes("customObstacleFn"));
+});
+
+test("whack genre compiles with Nosana visuals and zero hardcoded Revolutionary War fallback", () => {
+  const slipperBp = {
+    genre: "whack",
+    artStyle: "default",
+    title: "Slipper Slam",
+    subtitle: "Squish kitchen bugs with a giant slipper",
+    visuals: {
+      bgStyle: "kitchen",
+      heroEmoji: "🩴",
+      enemyEmoji: "🪳",
+      bonusEmoji: "🪲",
+      allyEmoji: "🐞",
+      allyLabel: "LADYBUG!",
+      hitVerb: "SPLAT!",
+    },
+    palette: {
+      bgTop: "#fef3c7",
+      bgBottom: "#d6b88d",
+      hero: "#ec4899",
+      hazard: "#78350f",
+      hazardGlow: "#f97316",
+    },
+  };
+  const html = compileBlueprintToHtml(slipperBp);
+  const check = runStaticPlayabilityCheck(html);
+  assert.equal(check.passed, true);
+  assert.ok(!html.includes("PATRIOT!"), "whack engine must never hardcode PATRIOT!");
+  assert.ok(html.includes("🩴"));
+  assert.ok(html.includes("🪳"));
+  assert.ok(html.includes("LADYBUG!"));
+  assert.ok(html.includes("kitchen"));
 });

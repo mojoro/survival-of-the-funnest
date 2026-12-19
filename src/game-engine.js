@@ -11,6 +11,7 @@ import vm from "node:vm";
 
 export const VALID_GENRES = ["flappy", "arena", "shooter", "whack"];
 export const VALID_ART_STYLES = ["default", "pixel-16bit", "pixel-8bit", "cel-neon", "noir-4color"];
+export const VALID_BG_STYLES = ["kitchen", "meadow", "alley", "space", "office", "dungeon", "arcade"];
 export const VALID_POWERUPS = ["shield", "magnet", "slowmo", "doubleScore"];
 export const VALID_HAZARD_MODES = ["classic", "oscillating", "sweeping", "boss_wave"];
 export const VALID_HERO_SPRITES = ["bird", "briefcase", "rocket", "coin"];
@@ -27,6 +28,14 @@ function cleanStr(val, fallback, maxLen = 64) {
   return (s || fallback).slice(0, maxLen);
 }
 
+function cleanEmoji(val, fallback = "") {
+  const s = String(val ?? "").replace(/[<>"'`\r\n]/g, "").trim();
+  if (!s) return fallback;
+  // Take first whitespace-delimited token (supports multi-codepoint emojis like 🌶️, 🩴, 🇺🇸)
+  const token = s.split(/\s+/)[0];
+  return token.slice(0, 10) || fallback;
+}
+
 function cleanColor(val, fallback) {
   const s = String(val ?? "").trim();
   if (/^#[0-9a-fA-F]{3,8}$/.test(s) || /^rgba?\([^)]{3,40}\)$/.test(s)) return s;
@@ -36,18 +45,71 @@ function cleanColor(val, fallback) {
 const FORBIDDEN_HOOK_TOKENS =
   /\b(?:window|document|fetch|XMLHttpRequest|WebSocket|localStorage|sessionStorage|eval|Function|import|require|process|location|cookie|constructor|__proto__|prototype|globalThis|setTimeout|setInterval|while)\b/;
 
+const HOOK_PALETTE_PROLOGUE =
+  "const _p = (BP && BP.palette) || {}; " +
+  "const bgTop = _p.bgTop || '#0f172a', bgBottom = _p.bgBottom || '#1e293b', grid = _p.grid || 'rgba(255,255,255,0.1)', " +
+  "hero = _p.hero || '#38bdf8', heroAccent = _p.heroAccent || '#f8fafc', hazard = _p.hazard || '#ef4444', " +
+  "hazardGlow = _p.hazardGlow || '#fca5a5', collectible = _p.collectible || '#34d399', powerup = _p.powerup || '#fbbf24', text = _p.text || '#f8fafc'; ";
+
+const HERO_SCOPE_PROLOGUE = "const cx = 0, cy = 0, w = r * 2, h = r * 2; " + HOOK_PALETTE_PROLOGUE;
+const OBSTACLE_SCOPE_PROLOGUE =
+  "const r = Math.min(Math.abs(w), Math.abs(h)) * 0.45, cx = x + w * 0.5, cy = y + h * 0.5; " + HOOK_PALETTE_PROLOGUE;
+
+function createMockCanvasCtx() {
+  let drawOps = 0;
+  const drawMethods = new Set(["fill", "stroke", "fillRect", "strokeRect", "fillText", "strokeText", "drawImage"]);
+  const noop = () => {};
+  const grad = { addColorStop: noop };
+  const target = {
+    fillStyle: "#fff",
+    strokeStyle: "#fff",
+    lineWidth: 1,
+    lineCap: "butt",
+    lineJoin: "miter",
+    globalAlpha: 1,
+    shadowColor: "transparent",
+    shadowBlur: 0,
+    font: "12px monospace",
+    textAlign: "left",
+    textBaseline: "alphabetic",
+    createLinearGradient: () => grad,
+    createRadialGradient: () => grad,
+    measureText: () => ({ width: 10 }),
+    getDrawOps: () => drawOps,
+  };
+  return new Proxy(target, {
+    get(obj, prop) {
+      if (prop in obj) return obj[prop];
+      return (..._args) => {
+        if (drawMethods.has(String(prop))) drawOps++;
+      };
+    },
+  });
+}
+
 /**
- * Validates and sanitizes an optional Nosana-generated Canvas 2D draw snippet.
- * Only pure ctx drawing operations are allowed; unsafe identifiers or syntax
- * errors are rejected cleanly so games never crash or execute untrusted side effects.
+ * Validates, sanitizes, and dry-runs an optional Nosana-generated Canvas 2D draw snippet.
+ * Injects common geometry & palette variables so shorthand references don't crash on frame 1,
+ * and rejects snippets that throw at runtime or emit zero drawing operations.
  */
 export function sanitizeCanvasDrawHook(rawCode, paramNames) {
   const code = String(rawCode || "").trim();
   if (!code || code.length > 1600) return "";
   if (FORBIDDEN_HOOK_TOKENS.test(code)) return "";
   if (/<\/script>/i.test(code)) return "";
+  const isObstacle = paramNames.includes("tipAtBottom");
+  const prologue = isObstacle ? OBSTACLE_SCOPE_PROLOGUE : HERO_SCOPE_PROLOGUE;
   try {
-    new vm.Script(`(function(${paramNames}){"use strict";\n${code}\n})`);
+    const script = new vm.Script(`(function(${paramNames}){"use strict"; ${prologue}\n${code}\n})`);
+    const fn = script.runInNewContext({ Math });
+    const mockCtx = createMockCanvasCtx();
+    const mockBp = { palette: STYLE_DEFAULT_PALETTES.default, title: "Test", collectibleSymbol: "$" };
+    if (isObstacle) {
+      fn(mockCtx, 10, 10, 56, 140, true, mockBp, 1.0);
+    } else {
+      fn(mockCtx, 18, mockBp, 1.0);
+    }
+    if (mockCtx.getDrawOps() < 1) return "";
     return code;
   } catch {
     return "";
@@ -148,6 +210,7 @@ export function normalizeBlueprint(raw = {}, { fallbackPrompt = "Arcade Survival
   const phys = raw.physics || {};
   const mech = raw.mechanics || {};
   const copy = raw.copy || {};
+  const vis = raw.visuals || {};
 
   const heroSprite = VALID_HERO_SPRITES.includes(raw.heroSprite)
     ? raw.heroSprite
@@ -174,6 +237,25 @@ export function normalizeBlueprint(raw = {}, { fallbackPrompt = "Arcade Survival
           : "shield";
   const rawHazardMode = String(mech.hazardMode || raw.hazardMode || "").trim();
 
+  const rawBgStyle = String(vis.bgStyle || raw.bgStyle || "").trim().toLowerCase();
+  const bgStyle = VALID_BG_STYLES.includes(rawBgStyle)
+    ? rawBgStyle
+    : genre === "whack"
+      ? "meadow"
+      : heroSprite === "briefcase"
+        ? "office"
+        : genre === "shooter"
+          ? "space"
+          : "arcade";
+
+  const heroEmoji = cleanEmoji(vis.heroEmoji || raw.heroEmoji, "");
+  const enemyEmoji = cleanEmoji(vis.enemyEmoji || raw.enemyEmoji, genre === "whack" ? "👾" : "");
+  const bonusEmoji = cleanEmoji(vis.bonusEmoji || raw.bonusEmoji, "👑");
+  const allyEmoji = cleanEmoji(vis.allyEmoji || raw.allyEmoji, "💚");
+  const allyLabel = cleanStr(vis.allyLabel || raw.allyLabel, "FRIEND!", 16).toUpperCase();
+  const projectileEmoji = cleanEmoji(vis.projectileEmoji || raw.projectileEmoji, "");
+  const hitVerb = cleanStr(vis.hitVerb || raw.hitVerb, "SMASH!", 14).toUpperCase();
+
   const customDrawHeroJs = sanitizeCanvasDrawHook(
     raw.customDrawHeroJs || mech.customDrawHeroJs,
     "ctx, r, BP, t",
@@ -188,6 +270,16 @@ export function normalizeBlueprint(raw = {}, { fallbackPrompt = "Arcade Survival
     artStyle,
     heroSprite,
     obstacleTheme,
+    visuals: {
+      bgStyle,
+      heroEmoji,
+      enemyEmoji,
+      bonusEmoji,
+      allyEmoji,
+      allyLabel,
+      projectileEmoji,
+      hitVerb,
+    },
     customDrawHeroJs,
     customDrawObstacleJs,
     versionTag: cleanStr(raw.versionTag || "", "", 32),
@@ -197,7 +289,7 @@ export function normalizeBlueprint(raw = {}, { fallbackPrompt = "Arcade Survival
     heroIcon: cleanStr(raw.heroIcon, "★", 4),
     hazardLabel: cleanStr(raw.hazardLabel, "Hazard", 24),
     collectibleLabel: cleanStr(raw.collectibleLabel, "Bonus", 24),
-    collectibleSymbol: cleanStr(raw.collectibleSymbol, "$", 3),
+    collectibleSymbol: cleanEmoji(raw.collectibleSymbol, "$"),
     powerupLabel: rawPowerLabel,
     powerupType: inferredPowerup,
     hazardMode: VALID_HAZARD_MODES.includes(rawHazardMode) ? rawHazardMode : "oscillating",
@@ -325,18 +417,61 @@ export function compileBlueprintToHtml(rawBlueprint, opts = {}) {
   const H = canvas.height;
   if (BP.artStyle === "pixel-16bit" || BP.artStyle === "pixel-8bit") ctx.imageSmoothingEnabled = false;
 
-  // Compile optional Nosana-generated custom Canvas 2D draw hooks with try/catch fallback
+  // Compile optional Nosana-generated custom Canvas 2D draw hooks with convenience scope + try/catch fallback
+  const VIS = BP.visuals || {};
   let customHeroFn = null;
   let customObstacleFn = null;
   if (BP.customDrawHeroJs) {
     try {
-      customHeroFn = new Function("ctx", "r", "BP", "t", '"use strict"; ' + BP.customDrawHeroJs);
+      customHeroFn = new Function("ctx", "r", "BP", "t", ${JSON.stringify(`"use strict"; ${HERO_SCOPE_PROLOGUE} `)} + BP.customDrawHeroJs);
     } catch { customHeroFn = null; }
   }
   if (BP.customDrawObstacleJs) {
     try {
-      customObstacleFn = new Function("ctx", "x", "y", "w", "h", "tipAtBottom", "BP", "t", '"use strict"; ' + BP.customDrawObstacleJs);
+      customObstacleFn = new Function("ctx", "x", "y", "w", "h", "tipAtBottom", "BP", "t", ${JSON.stringify(`"use strict"; ${OBSTACLE_SCOPE_PROLOGUE} `)} + BP.customDrawObstacleJs);
     } catch { customObstacleFn = null; }
+  }
+
+  // Sprite cache for crisp emoji-illustrated sprites (with true offscreen pixelation in 8-bit / 16-bit modes)
+  const spriteCache = new Map();
+  function drawThemeSprite(emoji, cx, cy, size, opts = {}) {
+    if (!emoji) return false;
+    const pixelRes = BP.artStyle === "pixel-8bit" ? 16 : BP.artStyle === "pixel-16bit" ? 26 : 0;
+    ctx.save();
+    ctx.translate(cx, cy);
+    if (opts.rotate) ctx.rotate(opts.rotate);
+    if (opts.scaleX || opts.scaleY) ctx.scale(opts.scaleX || 1, opts.scaleY || 1);
+    if (opts.flipX) ctx.scale(-1, 1);
+    if (opts.glow) {
+      ctx.shadowColor = opts.glow;
+      ctx.shadowBlur = BP.artStyle === "cel-neon" ? 18 : 10;
+    }
+    if (pixelRes > 0) {
+      const key = emoji + ":" + pixelRes;
+      let off = spriteCache.get(key);
+      if (!off) {
+        off = document.createElement("canvas");
+        off.width = pixelRes;
+        off.height = pixelRes;
+        const octx = off.getContext("2d");
+        octx.font = Math.round(pixelRes * 0.78) + 'px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif';
+        octx.textAlign = "center";
+        octx.textBaseline = "middle";
+        octx.fillText(emoji, pixelRes / 2, pixelRes / 2 + 1);
+        spriteCache.set(key, off);
+      }
+      const prevSmooth = ctx.imageSmoothingEnabled;
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(off, -size / 2, -size / 2, size, size);
+      ctx.imageSmoothingEnabled = prevSmooth;
+    } else {
+      ctx.font = Math.round(size * 0.86) + 'px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif';
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(emoji, 0, 2);
+    }
+    ctx.restore();
+    return true;
   }
 
   const hintEl = document.getElementById("controls-hint");
@@ -443,6 +578,9 @@ export function compileBlueprintToHtml(rawBlueprint, opts = {}) {
       runCount,
       genre: BP.genre,
       artStyle: BP.artStyle,
+      bgStyle: VIS.bgStyle || "arcade",
+      heroEmoji: VIS.heroEmoji || "",
+      enemyEmoji: VIS.enemyEmoji || "",
       playerX: Math.round(player.x),
       playerY: Math.round(player.y),
       shieldHits,
@@ -537,12 +675,12 @@ export function compileBlueprintToHtml(rawBlueprint, opts = {}) {
         combo = 0;
         score = Math.max(0, score - 2);
         spawnParticles(targetHole.x, targetHole.y - 34, "#fbbf24", 14, 180);
-        spawnPopup(targetHole.x, targetHole.y - 54, "FRIENDLY FIRE! -2", "#f87171");
+        spawnPopup(targetHole.x, targetHole.y - 54, "OOPS! " + (VIS.allyLabel || "FRIEND!") + " -2", "#f87171");
         beep(180, 0.15, "sawtooth", 0.1);
       } else {
         combo++;
         const pts = m.kind === "bonus" ? 3 : 1;
-        addScore(pts, targetHole.x, targetHole.y - 36, m.kind === "bonus" ? BP.palette.powerup : BP.palette.collectible, m.kind === "bonus" ? "CRIT!" : "SMASH!");
+        addScore(pts, targetHole.x, targetHole.y - 36, m.kind === "bonus" ? BP.palette.powerup : BP.palette.collectible, m.kind === "bonus" ? "CRIT!" : (VIS.hitVerb || "SMASH!"));
       }
       syncDebugState();
     } else {
@@ -1037,6 +1175,30 @@ export function compileBlueprintToHtml(rawBlueprint, opts = {}) {
         customHeroFn = null;
       }
     }
+    if (VIS.heroEmoji) {
+      // Stylized themed character rig: animated aura/wing + crisp/pixelated Nosana heroEmoji
+      ctx.fillStyle = BP.palette.hero + "44";
+      ctx.beginPath();
+      ctx.arc(0, 0, player.r + 5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = BP.artStyle === "cel-neon" ? BP.palette.heroAccent : BP.palette.hero;
+      ctx.lineWidth = BP.artStyle === "cel-neon" ? 3 : 2;
+      ctx.stroke();
+      if (BP.genre === "flappy") {
+        ctx.fillStyle = BP.palette.heroAccent;
+        ctx.beginPath();
+        ctx.moveTo(-10, 0);
+        ctx.lineTo(-26, -10 + wingFlap);
+        ctx.lineTo(-16, 8);
+        ctx.closePath();
+        ctx.fill();
+      }
+      drawThemeSprite(VIS.heroEmoji, 0, 0, player.r * 2.45, {
+        glow: BP.artStyle === "cel-neon" ? BP.palette.hero : "rgba(0,0,0,0.45)",
+      });
+      ctx.restore();
+      return;
+    }
     if (BP.heroSprite === "briefcase") {
       // Winged flying Tax Briefcase!
       ctx.fillStyle = BP.palette.heroAccent;
@@ -1183,6 +1345,139 @@ export function compileBlueprintToHtml(rawBlueprint, opts = {}) {
     ctx.fill();
   }
 
+  function drawBackground() {
+    const bg = VIS.bgStyle || "arcade";
+    const grad = ctx.createLinearGradient(0, 0, 0, H);
+    grad.addColorStop(0, BP.palette.bgTop);
+    grad.addColorStop(1, BP.palette.bgBottom);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, W, H);
+
+    if (bg === "kitchen") {
+      // Warm checkered kitchen tile floor + top baseboard molding
+      const tile = BP.artStyle === "pixel-8bit" ? 40 : 50;
+      for (let ty = 48; ty < H; ty += tile) {
+        for (let tx = 0; tx < W; tx += tile) {
+          const alt = ((Math.floor(tx / tile) + Math.floor(ty / tile)) % 2) === 0;
+          ctx.fillStyle = alt ? "rgba(255,255,255,0.12)" : "rgba(0,0,0,0.10)";
+          ctx.fillRect(tx, ty, tile, tile);
+          ctx.strokeStyle = "rgba(0,0,0,0.10)";
+          ctx.lineWidth = 1;
+          ctx.strokeRect(tx, ty, tile, tile);
+        }
+      }
+      ctx.fillStyle = "rgba(0,0,0,0.22)";
+      ctx.fillRect(0, 0, W, 48);
+      ctx.fillStyle = "rgba(255,255,255,0.16)";
+      ctx.fillRect(0, 44, W, 4);
+      return;
+    }
+
+    if (bg === "meadow") {
+      // Soft rolling hills + drifting clouds + grass tufts
+      ctx.fillStyle = "rgba(255,255,255,0.24)";
+      for (let i = 0; i < 4; i++) {
+        const cx = ((i * 230 + (W - (stars[i].x % W))) % (W + 120)) - 60;
+        const cy = 54 + (i % 2) * 28;
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, 44, 15, 0, 0, Math.PI * 2);
+        ctx.ellipse(cx - 22, cy + 4, 24, 11, 0, 0, Math.PI * 2);
+        ctx.ellipse(cx + 24, cy + 4, 24, 11, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.fillStyle = "rgba(20, 83, 45, 0.28)";
+      ctx.beginPath();
+      ctx.ellipse(W * 0.25, H + 40, W * 0.45, 190, 0, 0, Math.PI * 2);
+      ctx.ellipse(W * 0.78, H + 30, W * 0.48, 210, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "rgba(255,255,255,0.08)";
+      for (let i = 0; i < 18; i++) {
+        const gx = (i * 53 + 18) % W;
+        const gy = 115 + ((i * 71) % (H - 135));
+        ctx.fillRect(gx, gy, 3, 9);
+        ctx.fillRect(gx + 5, gy + 2, 3, 7);
+      }
+      return;
+    }
+
+    if (bg === "alley") {
+      // Moonlit urban alley: crescent moon + subtle brick courses + dark skyline
+      ctx.fillStyle = "rgba(254, 249, 195, 0.85)";
+      ctx.beginPath();
+      ctx.arc(W - 95, 78, 26, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = BP.palette.bgTop;
+      ctx.beginPath();
+      ctx.arc(W - 84, 72, 22, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = "rgba(255,255,255,0.05)";
+      ctx.lineWidth = 1;
+      for (let by = 48; by < H; by += 28) {
+        ctx.beginPath(); ctx.moveTo(0, by); ctx.lineTo(W, by); ctx.stroke();
+        const off = (Math.floor(by / 28) % 2) * 32;
+        for (let bx = off; bx < W; bx += 64) {
+          ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(bx, by + 28); ctx.stroke();
+        }
+      }
+      ctx.fillStyle = "rgba(0,0,0,0.28)";
+      for (const b of skyline) ctx.fillRect(b.x, H - b.h, b.w, b.h);
+      return;
+    }
+
+    if (bg === "dungeon") {
+      // Staggered stone bricks + warm flickering torch glows
+      ctx.strokeStyle = "rgba(0,0,0,0.32)";
+      ctx.lineWidth = 2;
+      for (let by = 0; by < H; by += 36) {
+        ctx.beginPath(); ctx.moveTo(0, by); ctx.lineTo(W, by); ctx.stroke();
+        const off = (Math.floor(by / 36) % 2) * 36;
+        for (let bx = off; bx < W; bx += 72) {
+          ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(bx, by + 36); ctx.stroke();
+        }
+      }
+      const pulse = 0.75 + 0.25 * Math.sin(performance.now() * 0.008);
+      for (const tx of [140, W / 2, W - 140]) {
+        const tg = ctx.createRadialGradient(tx, 64, 4, tx, 64, 90 * pulse);
+        tg.addColorStop(0, "rgba(251, 146, 60, 0.34)");
+        tg.addColorStop(1, "rgba(251, 146, 60, 0)");
+        ctx.fillStyle = tg;
+        ctx.fillRect(tx - 95, 0, 190, 160);
+      }
+      return;
+    }
+
+    if (bg === "space") {
+      // Nebula glows + twinkling multi-depth stars
+      const neb1 = ctx.createRadialGradient(W * 0.25, H * 0.35, 10, W * 0.25, H * 0.35, 190);
+      neb1.addColorStop(0, BP.palette.hero + "26");
+      neb1.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = neb1;
+      ctx.fillRect(0, 0, W, H);
+      const neb2 = ctx.createRadialGradient(W * 0.78, H * 0.7, 10, W * 0.78, H * 0.7, 180);
+      neb2.addColorStop(0, BP.palette.hazardGlow + "22");
+      neb2.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = neb2;
+      ctx.fillRect(0, 0, W, H);
+      ctx.fillStyle = "rgba(255,255,255,0.65)";
+      for (const s of stars) ctx.fillRect(s.x, s.y, s.s + 1, s.s + 1);
+      return;
+    }
+
+    // Default "office" or "arcade": subtle grid + skyline + stars/rain
+    ctx.strokeStyle = BP.palette.grid;
+    ctx.lineWidth = 1;
+    const step = BP.artStyle === "pixel-8bit" ? 24 : BP.artStyle === "pixel-16bit" ? 32 : 48;
+    for (let x = 0; x < W; x += step) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
+    for (let y = 0; y < H; y += step) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+    ctx.fillStyle = BP.artStyle === "noir-4color" ? "rgba(255,255,255,0.06)" : "rgba(255,255,255,0.06)";
+    for (const b of skyline) ctx.fillRect(b.x, H - b.h, b.w, b.h);
+    ctx.fillStyle = BP.artStyle === "noir-4color" ? "rgba(255,255,255,0.22)" : "rgba(255,255,255,0.35)";
+    for (const s of stars) {
+      if (BP.artStyle === "noir-4color") ctx.fillRect(s.x, s.y, 1, 12);
+      else ctx.fillRect(s.x, s.y, s.s, s.s);
+    }
+  }
+
   function draw() {
     ctx.save();
     if (shake > 0) {
@@ -1190,98 +1485,97 @@ export function compileBlueprintToHtml(rawBlueprint, opts = {}) {
       ctx.translate((Math.random() - 0.5) * mag, (Math.random() - 0.5) * mag);
     }
 
-    // Background gradient
-    const grad = ctx.createLinearGradient(0, 0, 0, H);
-    grad.addColorStop(0, BP.palette.bgTop);
-    grad.addColorStop(1, BP.palette.bgBottom);
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, W, H);
+    drawBackground();
 
-    // Subtle grid or scanlines
-    ctx.strokeStyle = BP.palette.grid;
-    ctx.lineWidth = 1;
-    const step = BP.artStyle === "pixel-8bit" ? 24 : BP.artStyle === "pixel-16bit" ? 32 : 48;
-    for (let x = 0; x < W; x += step) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
-    for (let y = 0; y < H; y += step) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
-
-    // Parallax skyline silhouette
-    ctx.fillStyle = BP.artStyle === "noir-4color" ? "rgba(255,255,255,0.06)" : "rgba(255,255,255,0.05)";
-    for (const b of skyline) {
-      ctx.fillRect(b.x, H - b.h, b.w, b.h);
-    }
-
-    // Parallax stars / rain
-    ctx.fillStyle = BP.artStyle === "noir-4color" ? "rgba(255,255,255,0.22)" : "rgba(255,255,255,0.35)";
-    for (const s of stars) {
-      if (BP.artStyle === "noir-4color") ctx.fillRect(s.x, s.y, 1, 12);
-      else ctx.fillRect(s.x, s.y, s.s, s.s);
-    }
-
-    // Whack-a-mole 3x3 trenches & popping targets
+    // Whack-a-mole 3x3 holes & popping themed targets (100% driven by Nosana blueprint visuals)
     if (BP.genre === "whack") {
+      const bg = VIS.bgStyle || "meadow";
+      const nowS = performance.now() * 0.001;
       for (const h of holes) {
-        ctx.fillStyle = "rgba(0,0,0,0.45)";
+        // Hole rim styled to match the prompt's environment (kitchen floor crack, meadow burrow, alley drain, portal)
+        ctx.fillStyle = "rgba(0,0,0,0.38)";
         ctx.beginPath();
-        ctx.ellipse(h.x, h.y + 4, h.rx + 4, h.ry + 4, 0, 0, Math.PI * 2);
+        ctx.ellipse(h.x, h.y + 5, h.rx + 5, h.ry + 5, 0, 0, Math.PI * 2);
         ctx.fill();
-        ctx.fillStyle = "#1c1917";
+        ctx.fillStyle = bg === "kitchen" ? "#292524" : bg === "meadow" ? "#3f2e1d" : bg === "space" || bg === "arcade" ? "#090d1f" : "#1c1917";
         ctx.beginPath();
         ctx.ellipse(h.x, h.y, h.rx, h.ry, 0, 0, Math.PI * 2);
         ctx.fill();
-        ctx.strokeStyle = "rgba(255,255,255,0.22)";
-        ctx.lineWidth = 2;
+        ctx.strokeStyle = bg === "space" || bg === "arcade" ? BP.palette.hero : bg === "meadow" ? "#65a30d" : "rgba(255,255,255,0.26)";
+        ctx.lineWidth = 3;
         ctx.stroke();
 
-        ctx.fillStyle = "rgba(255,255,255,0.42)";
-        ctx.font = "bold 12px monospace";
+        // Crisp numbered key badge (1-9)
+        ctx.fillStyle = "rgba(0,0,0,0.52)";
+        ctx.beginPath();
+        ctx.arc(h.x, h.y + h.ry + 12, 10, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#f8fafc";
+        ctx.font = "bold 11px monospace";
         ctx.textAlign = "center";
-        ctx.fillText(String(h.idx + 1), h.x, h.y + h.ry + 14);
+        ctx.textBaseline = "middle";
+        ctx.fillText(String(h.idx + 1), h.x, h.y + h.ry + 12);
 
         if (h.active) {
           const m = h.active;
-          const popH = Math.round(62 * m.rise);
-          const tx = h.x - 26;
-          const ty = h.y - popH;
-          const tw = 52;
-          const th = popH + 6;
+          const popH = Math.round(58 * m.rise);
+          const popY = h.y - popH + 14;
+          const tx = h.x - 28;
+          const ty = h.y - popH - 12;
+          const tw = 56;
+          const th = popH + 16;
           ctx.save();
-          if (m.hit) ctx.globalAlpha = 0.5;
           let drewCustom = false;
           if (customObstacleFn && m.kind === "enemy") {
             try {
-              customObstacleFn(ctx, tx, ty, tw, th, false, BP, performance.now() * 0.001);
+              customObstacleFn(ctx, tx, ty, tw, th, false, BP, nowS);
               drewCustom = true;
             } catch {
               customObstacleFn = null;
             }
           }
           if (!drewCustom) {
-            const coatColor = m.kind === "ally" ? "#2563eb" : m.kind === "bonus" ? "#eab308" : "#dc2626";
-            ctx.fillStyle = coatColor;
-            ctx.fillRect(tx + 6, ty + 24, tw - 12, Math.max(8, th - 24));
-            ctx.strokeStyle = "#f8fafc";
-            ctx.lineWidth = 3;
+            const wobble = m.hit ? 0 : Math.sin(nowS * 14 + h.idx) * 0.14;
+            const ringColor = m.kind === "ally" ? "#38bdf8" : m.kind === "bonus" ? BP.palette.powerup : BP.palette.hazardGlow;
+            const badgeFill = m.kind === "ally" ? "rgba(14, 116, 144, 0.35)" : m.kind === "bonus" ? "rgba(234, 179, 8, 0.32)" : BP.palette.hazard + "40";
+            // Glowing backdrop disc behind popping sprite
+            ctx.fillStyle = badgeFill;
             ctx.beginPath();
-            ctx.moveTo(tx + 10, ty + 26);
-            ctx.lineTo(tx + tw - 10, ty + th - 4);
-            ctx.moveTo(tx + tw - 10, ty + 26);
-            ctx.lineTo(tx + 10, ty + th - 4);
-            ctx.stroke();
-            ctx.fillStyle = "#fde68a";
-            ctx.beginPath();
-            ctx.arc(h.x, ty + 18, 12, 0, Math.PI * 2);
+            ctx.arc(h.x, popY, m.hit ? 28 : 26, 0, Math.PI * 2);
             ctx.fill();
-            ctx.fillStyle = "#111827";
-            ctx.fillRect(h.x - 14, ty - 2, 28, 13);
-            ctx.fillStyle = m.kind === "ally" ? "#60a5fa" : "#facc15";
-            ctx.fillRect(h.x - 14, ty + 8, 28, 3);
-            ctx.fillStyle = "#111";
-            ctx.fillRect(h.x - 6, ty + 15, 3, 3);
-            ctx.fillRect(h.x + 3, ty + 15, 3, 3);
+            ctx.strokeStyle = ringColor;
+            ctx.lineWidth = m.kind === "bonus" ? 3 : 2;
+            ctx.stroke();
+
+            const emoji = m.kind === "ally"
+              ? (VIS.allyEmoji || "💚")
+              : m.kind === "bonus"
+                ? (VIS.bonusEmoji || "👑")
+                : (VIS.enemyEmoji || "👾");
+            drawThemeSprite(emoji, h.x, popY, m.kind === "bonus" ? 52 : 48, {
+              rotate: wobble,
+              scaleX: m.hit ? 1.45 : 1,
+              scaleY: m.hit ? 0.38 : 1,
+              glow: ringColor,
+            });
+
             if (m.kind === "ally") {
-              ctx.fillStyle = "#93c5fd";
+              const lbl = VIS.allyLabel || "FRIEND!";
+              ctx.fillStyle = "rgba(7, 9, 15, 0.82)";
+              ctx.fillRect(h.x - 42, popY - 42, 84, 18);
+              ctx.fillStyle = "#7dd3fc";
               ctx.font = "bold 11px monospace";
-              ctx.fillText("PATRIOT!", h.x, ty - 8);
+              ctx.textAlign = "center";
+              ctx.textBaseline = "middle";
+              ctx.fillText(lbl, h.x, popY - 33);
+            } else if (m.kind === "bonus") {
+              ctx.fillStyle = "rgba(7, 9, 15, 0.82)";
+              ctx.fillRect(h.x - 24, popY - 42, 48, 17);
+              ctx.fillStyle = BP.palette.powerup;
+              ctx.font = "bold 11px monospace";
+              ctx.textAlign = "center";
+              ctx.textBaseline = "middle";
+              ctx.fillText("+3!", h.x, popY - 33);
             }
           }
           ctx.restore();
@@ -1312,13 +1606,30 @@ export function compileBlueprintToHtml(rawBlueprint, opts = {}) {
           drawPencilObstacle(o.x, 0, o.w, o.topY, true);
           drawPencilObstacle(o.x, o.topY + o.gap, o.w, H - (o.topY + o.gap), false);
         } else {
-          ctx.fillStyle = o.isBoss ? BP.palette.hazardGlow : BP.palette.hazard;
-          ctx.fillRect(o.x, 0, o.w, o.topY);
-          ctx.fillRect(o.x, o.topY + o.gap, o.w, H - (o.topY + o.gap));
-          ctx.strokeStyle = BP.artStyle === "cel-neon" ? "#000" : BP.palette.hazardGlow;
-          ctx.lineWidth = BP.artStyle === "cel-neon" ? 4 : 2;
-          ctx.strokeRect(o.x, 0, o.w, o.topY);
-          ctx.strokeRect(o.x, o.topY + o.gap, o.w, H - (o.topY + o.gap));
+          // Rich beveled themed obstacle columns + enemyEmoji gate emblems
+          const colFill = o.isBoss ? BP.palette.hazardGlow : BP.palette.hazard;
+          const drawPillar = (px, py, pw, ph, capAtBottom) => {
+            if (ph <= 2) return;
+            ctx.fillStyle = colFill;
+            ctx.fillRect(px, py, pw, ph);
+            ctx.fillStyle = "rgba(255,255,255,0.18)";
+            ctx.fillRect(px + 4, py, Math.max(4, Math.floor(pw * 0.22)), ph);
+            ctx.fillStyle = "rgba(0,0,0,0.22)";
+            ctx.fillRect(px + pw - Math.max(4, Math.floor(pw * 0.2)), py, Math.max(4, Math.floor(pw * 0.2)), ph);
+            ctx.strokeStyle = BP.artStyle === "cel-neon" ? "#000" : BP.palette.hazardGlow;
+            ctx.lineWidth = BP.artStyle === "cel-neon" ? 4 : 2;
+            ctx.strokeRect(px, py, pw, ph);
+            const capH = Math.min(26, ph);
+            const capY = capAtBottom ? py + ph - capH : py;
+            ctx.fillStyle = BP.palette.hazardGlow;
+            ctx.fillRect(px - 4, capY, pw + 8, capH);
+            ctx.strokeRect(px - 4, capY, pw + 8, capH);
+            if (VIS.enemyEmoji && ph >= 32) {
+              drawThemeSprite(VIS.enemyEmoji, px + pw / 2, capAtBottom ? py + ph - 22 : py + 22, 30);
+            }
+          };
+          drawPillar(o.x, 0, o.w, o.topY, true);
+          drawPillar(o.x, o.topY + o.gap, o.w, H - (o.topY + o.gap), false);
         }
       } else {
         if (customObstacleFn) {
@@ -1334,22 +1645,38 @@ export function compileBlueprintToHtml(rawBlueprint, opts = {}) {
           }
           if (drewOk) continue;
         }
-        ctx.fillStyle = o.isBoss ? BP.palette.hazardGlow : BP.palette.hazard;
+        ctx.fillStyle = (o.isBoss ? BP.palette.hazardGlow : BP.palette.hazard) + (VIS.enemyEmoji ? "44" : "");
         ctx.beginPath();
         ctx.arc(o.x, o.y, o.r, 0, Math.PI * 2);
         ctx.fill();
         ctx.strokeStyle = BP.artStyle === "cel-neon" ? "#000" : BP.palette.hazardGlow;
         ctx.lineWidth = 3;
         ctx.stroke();
+        if (VIS.enemyEmoji) {
+          drawThemeSprite(VIS.enemyEmoji, o.x, o.y, o.r * 2.25, { glow: BP.palette.hazardGlow });
+        }
+        if (o.isBoss && o.hp > 1) {
+          ctx.fillStyle = "rgba(0,0,0,0.7)";
+          ctx.fillRect(o.x - 20, o.y - o.r - 12, 40, 6);
+          ctx.fillStyle = BP.palette.hazardGlow;
+          ctx.fillRect(o.x - 19, o.y - o.r - 11, Math.round(38 * (o.hp / 4)), 4);
+        }
       }
     }
 
-    // Bullets
-    ctx.fillStyle = BP.palette.heroAccent;
+    // Bullets (themed projectileEmoji when provided)
     for (const b of bullets) {
-      ctx.beginPath();
-      ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
-      ctx.fill();
+      if (VIS.projectileEmoji) {
+        drawThemeSprite(VIS.projectileEmoji, b.x, b.y, 22, {
+          rotate: performance.now() * 0.015,
+          glow: BP.palette.heroAccent,
+        });
+      } else {
+        ctx.fillStyle = BP.palette.heroAccent;
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
 
     // Collectibles
@@ -1401,7 +1728,15 @@ export function compileBlueprintToHtml(rawBlueprint, opts = {}) {
     if (BP.genre === "whack" && state === "PLAYING") {
       ctx.save();
       ctx.translate(player.x, player.y);
-      ctx.rotate(malletSwing > 0 ? -0.85 : 0.25);
+      if (malletSwing > 0) {
+        // Motion-blur impact shockwave ring on slam
+        ctx.strokeStyle = BP.palette.powerup;
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.arc(0, 8, 30 + (0.18 - malletSwing) * 90, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.rotate(malletSwing > 0 ? -0.95 : 0.2);
       let drewCustomMallet = false;
       if (customHeroFn) {
         try {
@@ -1412,13 +1747,14 @@ export function compileBlueprintToHtml(rawBlueprint, opts = {}) {
         }
       }
       if (!drewCustomMallet) {
-        ctx.fillStyle = "#92400e";
-        ctx.fillRect(-4, 0, 8, 34);
-        ctx.fillStyle = "#1e3a8a";
-        ctx.fillRect(-20, -14, 40, 20);
-        ctx.strokeStyle = "#facc15";
-        ctx.lineWidth = 2;
-        ctx.strokeRect(-20, -14, 40, 20);
+        // Giant themed smasher sprite (e.g. giant slipper 🩴) — zero hardcoded mallet!
+        ctx.fillStyle = "rgba(0,0,0,0.28)";
+        ctx.beginPath();
+        ctx.ellipse(6, 18, 22, 9, 0, 0, Math.PI * 2);
+        ctx.fill();
+        drawThemeSprite(VIS.heroEmoji || "🔨", 0, -4, 62, {
+          glow: BP.palette.hero,
+        });
       }
       ctx.restore();
     } else if (BP.genre !== "whack") {
@@ -1468,19 +1804,31 @@ export function compileBlueprintToHtml(rawBlueprint, opts = {}) {
 
     // Overlays
     if (state === "READY") {
-      ctx.fillStyle = "rgba(7, 9, 15, 0.56)";
+      ctx.fillStyle = "rgba(7, 9, 15, 0.58)";
       ctx.fillRect(0, 0, W, H);
+      if (VIS.heroEmoji || VIS.enemyEmoji) {
+        const bob = Math.sin(performance.now() * 0.006) * 5;
+        if (VIS.heroEmoji) drawThemeSprite(VIS.heroEmoji, W / 2 - 64, H / 2 - 122 + bob, 56, { glow: BP.palette.hero });
+        if (VIS.heroEmoji && VIS.enemyEmoji) {
+          ctx.fillStyle = BP.palette.powerup;
+          ctx.font = "900 18px monospace";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText("VS", W / 2, H / 2 - 122);
+        }
+        if (VIS.enemyEmoji) drawThemeSprite(VIS.enemyEmoji, W / 2 + 64, H / 2 - 122 - bob, 56, { glow: BP.palette.hazardGlow });
+      }
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillStyle = BP.palette.text;
+      ctx.fillStyle = "#f8fafc";
       ctx.font = "900 42px monospace";
-      ctx.fillText(BP.title.toUpperCase(), W / 2, H / 2 - 58);
+      ctx.fillText(BP.title.toUpperCase(), W / 2, H / 2 - 48);
       ctx.fillStyle = BP.palette.hero;
       ctx.font = "bold 18px monospace";
-      ctx.fillText(BP.subtitle, W / 2, H / 2 - 14);
+      ctx.fillText(BP.subtitle, W / 2, H / 2 - 4);
       ctx.fillStyle = BP.palette.powerup;
       ctx.font = "bold 19px monospace";
-      ctx.fillText("PRESS SPACE OR CLICK TO PLAY", W / 2, H / 2 + 44);
+      ctx.fillText("PRESS SPACE OR CLICK TO PLAY", W / 2, H / 2 + 52);
     } else if (state === "GAMEOVER") {
       ctx.fillStyle = "rgba(10, 6, 12, 0.76)";
       ctx.fillRect(0, 0, W, H);
