@@ -1246,32 +1246,43 @@ export function compileBlueprintToHtml(rawBlueprint, opts = {}) {
           const th = popH + 6;
           ctx.save();
           if (m.hit) ctx.globalAlpha = 0.5;
-          const coatColor = m.kind === "ally" ? "#2563eb" : m.kind === "bonus" ? "#eab308" : "#dc2626";
-          ctx.fillStyle = coatColor;
-          ctx.fillRect(tx + 6, ty + 24, tw - 12, Math.max(8, th - 24));
-          ctx.strokeStyle = "#f8fafc";
-          ctx.lineWidth = 3;
-          ctx.beginPath();
-          ctx.moveTo(tx + 10, ty + 26);
-          ctx.lineTo(tx + tw - 10, ty + th - 4);
-          ctx.moveTo(tx + tw - 10, ty + 26);
-          ctx.lineTo(tx + 10, ty + th - 4);
-          ctx.stroke();
-          ctx.fillStyle = "#fde68a";
-          ctx.beginPath();
-          ctx.arc(h.x, ty + 18, 12, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.fillStyle = "#111827";
-          ctx.fillRect(h.x - 14, ty - 2, 28, 13);
-          ctx.fillStyle = m.kind === "ally" ? "#60a5fa" : "#facc15";
-          ctx.fillRect(h.x - 14, ty + 8, 28, 3);
-          ctx.fillStyle = "#111";
-          ctx.fillRect(h.x - 6, ty + 15, 3, 3);
-          ctx.fillRect(h.x + 3, ty + 15, 3, 3);
-          if (m.kind === "ally") {
-            ctx.fillStyle = "#93c5fd";
-            ctx.font = "bold 11px monospace";
-            ctx.fillText("PATRIOT!", h.x, ty - 8);
+          let drewCustom = false;
+          if (customObstacleFn && m.kind === "enemy") {
+            try {
+              customObstacleFn(ctx, tx, ty, tw, th, false, BP, performance.now() * 0.001);
+              drewCustom = true;
+            } catch {
+              customObstacleFn = null;
+            }
+          }
+          if (!drewCustom) {
+            const coatColor = m.kind === "ally" ? "#2563eb" : m.kind === "bonus" ? "#eab308" : "#dc2626";
+            ctx.fillStyle = coatColor;
+            ctx.fillRect(tx + 6, ty + 24, tw - 12, Math.max(8, th - 24));
+            ctx.strokeStyle = "#f8fafc";
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.moveTo(tx + 10, ty + 26);
+            ctx.lineTo(tx + tw - 10, ty + th - 4);
+            ctx.moveTo(tx + tw - 10, ty + 26);
+            ctx.lineTo(tx + 10, ty + th - 4);
+            ctx.stroke();
+            ctx.fillStyle = "#fde68a";
+            ctx.beginPath();
+            ctx.arc(h.x, ty + 18, 12, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = "#111827";
+            ctx.fillRect(h.x - 14, ty - 2, 28, 13);
+            ctx.fillStyle = m.kind === "ally" ? "#60a5fa" : "#facc15";
+            ctx.fillRect(h.x - 14, ty + 8, 28, 3);
+            ctx.fillStyle = "#111";
+            ctx.fillRect(h.x - 6, ty + 15, 3, 3);
+            ctx.fillRect(h.x + 3, ty + 15, 3, 3);
+            if (m.kind === "ally") {
+              ctx.fillStyle = "#93c5fd";
+              ctx.font = "bold 11px monospace";
+              ctx.fillText("PATRIOT!", h.x, ty - 8);
+            }
           }
           ctx.restore();
         }
@@ -1391,13 +1402,24 @@ export function compileBlueprintToHtml(rawBlueprint, opts = {}) {
       ctx.save();
       ctx.translate(player.x, player.y);
       ctx.rotate(malletSwing > 0 ? -0.85 : 0.25);
-      ctx.fillStyle = "#92400e";
-      ctx.fillRect(-4, 0, 8, 34);
-      ctx.fillStyle = "#1e3a8a";
-      ctx.fillRect(-20, -14, 40, 20);
-      ctx.strokeStyle = "#facc15";
-      ctx.lineWidth = 2;
-      ctx.strokeRect(-20, -14, 40, 20);
+      let drewCustomMallet = false;
+      if (customHeroFn) {
+        try {
+          customHeroFn(ctx, player.r, BP, performance.now() * 0.001);
+          drewCustomMallet = true;
+        } catch {
+          customHeroFn = null;
+        }
+      }
+      if (!drewCustomMallet) {
+        ctx.fillStyle = "#92400e";
+        ctx.fillRect(-4, 0, 8, 34);
+        ctx.fillStyle = "#1e3a8a";
+        ctx.fillRect(-20, -14, 40, 20);
+        ctx.strokeStyle = "#facc15";
+        ctx.lineWidth = 2;
+        ctx.strokeRect(-20, -14, 40, 20);
+      }
       ctx.restore();
     } else if (BP.genre !== "whack") {
       drawHero();
