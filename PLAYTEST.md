@@ -21,14 +21,16 @@ The engine's existing hook `window.__GAME_STATE__` (`state` READY/PLAYING/GAMEOV
 | controls_text_in_dom | controls are explained outside the canvas |
 | start_screen_waits_for_input | READY persists for 2s with no input |
 | input_starts_game | Space or click → PLAYING |
-| input_changes_player_motion | A/B test: from the same running state, one real key press bends the player's fitted trajectory far beyond a no-input control window (≥2 of 3 pairs) |
+| input_changes_player_motion | trajectory heuristic: a quadratic is fitted to the player's recent path; one real Space press must bend the next 150ms far beyond the deviation seen in an adjacent no-input window (≥2 of 3 pairs) |
 | no_instant_game_over | still PLAYING about 1.8s after start (a keep-alive bot is flapping) |
 | survives_10s_scripted_input | 10s of input with no new errors |
 | obstacles_spawn, obstacles_keep_coming | `obstacleCount` reaches ≥1 and keeps changing |
 | score_progresses | score increases during play |
 | idle_player_loses | after banking a score, an idle player reaches GAMEOVER |
-| restart_works | restart → PLAYING, score reset to 0, the player keeps moving, and the same A/B steering test passes again |
+| restart_works | restart → PLAYING, score reset to 0, the player keeps moving, and the same trajectory heuristic passes again |
 | no_runtime_errors | no `pageerror` or `console.error` (page errors include the line number) |
+
+**Limits of the control check:** the no-input and input windows are sequential, not cloned from an identical game state, so this is a heuristic rather than a true same-state A/B test. Frequent autonomous discontinuities (bounces, teleports) can still confuse it; the majority vote over 3 pairs reduces but does not remove this. Only Space is exercised independently.
 
 **Hookless mode** applies to pages without the hook, or when you pass `--hookless`. State-based checks are reported as `skipped`. Input and spawn checks fall back to pixel heuristics: `obstacles_spawn` checks that the right-hand side of the canvas keeps changing.
 
