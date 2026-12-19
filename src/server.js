@@ -80,6 +80,7 @@ const server = http.createServer(async (req, res) => {
           nosanaConfigured: Boolean(nosana.online),
           nosanaModel: nosana.model || cfg.nosanaModel,
           nosanaDetail: nosana.detail || null,
+          activeSandboxes: store.listSandboxIds().length,
         },
       });
       return;
@@ -202,9 +203,34 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    const stopSbMatch = pathname.match(/^\/api\/games\/([^/]+)\/versions\/(\d+)\/stop-sandbox$/);
+    if (method === "POST" && stopSbMatch) {
+      const gameId = decodeURIComponent(stopSbMatch[1]);
+      const version = Number(stopSbMatch[2]);
+      const game = store.getGame(gameId);
+      const vRec = game?.versions?.find((v) => v.version === version);
+      if (!vRec || !vRec.sandboxId) {
+        sendJson(res, 404, { error: "No active sandbox for this version" });
+        return;
+      }
+      const sbId = vRec.sandboxId;
+      const result = await deleteDaytonaSandboxes([sbId]);
+      store.markSandboxesStopped([sbId]);
+      broadcast({
+        type: "sandbox_stopped",
+        message: `Stopped Daytona sandbox ${sbId.slice(0, 8)} for ${game.title} v${version}`,
+        gameId,
+        refresh: true,
+      });
+      sendJson(res, 200, { ...result, sandboxId: sbId });
+      return;
+    }
+
     if (method === "POST" && pathname === "/api/sandboxes/cleanup") {
       const ids = store.listSandboxIds();
       const result = await deleteDaytonaSandboxes(ids);
+      store.markSandboxesStopped(ids);
+      broadcast({ type: "cleanup", message: `Stopped ${result.removed} active Daytona sandbox(es).`, refresh: true });
       sendJson(res, 200, result);
       return;
     }

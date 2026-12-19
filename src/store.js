@@ -312,6 +312,31 @@ export class StudioStore {
     };
   }
 
+  markSandboxesStopped(sandboxIds = []) {
+    const idSet = new Set(sandboxIds.filter(Boolean));
+    if (idSet.size === 0) return 0;
+    const { games } = this.listState();
+    let updatedCount = 0;
+    const now = new Date().toISOString();
+    for (const game of games) {
+      let dirty = false;
+      for (const v of game.versions) {
+        if (v.sandboxId && idSet.has(v.sandboxId)) {
+          v.sandboxId = null;
+          v.previewUrl = null;
+          v.sandboxStoppedAt = now;
+          dirty = true;
+          updatedCount++;
+        }
+      }
+      if (dirty) {
+        game.updatedAt = now;
+        this._writeGameMeta(game.id, game);
+      }
+    }
+    return updatedCount;
+  }
+
   listSandboxIds() {
     const { games } = this.listState();
     const ids = new Set();

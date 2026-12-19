@@ -362,8 +362,9 @@
     <div class="pills">
       <span class="pill"><span id="dot-nosana" class="dot"></span><span id="lbl-nosana">Nosana</span></span>
       <span class="pill"><span id="dot-daytona" class="dot"></span><span id="lbl-daytona">Daytona</span></span>
+      <span class="pill" id="lbl-sandboxes">Sandboxes: 0 / 10</span>
       <button class="secondary small" id="btn-refresh">Refresh</button>
-      <button class="secondary small" id="btn-cleanup" title="Stop active Daytona sandboxes to conserve credits">Cleanup Sandboxes</button>
+      <button class="danger small" id="btn-cleanup" title="Stop all active Daytona sandboxes to free concurrency slots">Stop All Sandboxes</button>
     </div>
   </header>
 
@@ -468,6 +469,11 @@
       document.getElementById("lbl-daytona").textContent = data.health?.daytonaConfigured
         ? "Daytona Ready"
         : "Daytona Unconfigured";
+      const sbCount = Number(data.health?.activeSandboxes ?? 0);
+      const sbEl = document.getElementById("lbl-sandboxes");
+      sbEl.textContent = `Sandboxes: ${sbCount} / 10`;
+      sbEl.style.borderColor = sbCount >= 8 ? "var(--danger)" : "var(--border)";
+      sbEl.style.color = sbCount >= 8 ? "var(--danger)" : "var(--muted)";
 
       renderBoard();
     }
@@ -569,6 +575,7 @@
         <div class="actions">
           ${vRec?.hasSource ? `<button type="button" class="small" data-action="play" data-game="${escapeHtml(game.id)}" data-version="${vRec.version}">Play v${vRec.version}</button>` : ""}
           ${vRec?.previewUrl ? `<a class="btn-link" href="${escapeHtml(vRec.previewUrl)}" target="_blank" rel="noopener">Daytona Preview &nearr;</a>` : ""}
+          ${vRec?.sandboxId ? `<button type="button" class="danger small" data-action="stop-sandbox" data-game="${escapeHtml(game.id)}" data-version="${vRec.version}" title="Take down this Daytona sandbox to free a CPU slot">Take Down Sandbox</button>` : ""}
           ${vRec?.hasSource ? `<a class="btn-link" href="/api/games/${encodeURIComponent(game.id)}/versions/${vRec.version}/download">Source .html</a>` : ""}
           ${game.stage === "playable" && vRec?.status === "ready" ? `<button type="button" class="secondary small" data-action="promote" data-game="${escapeHtml(game.id)}">Promote to Refine &rarr;</button>` : ""}
           ${vRec?.status === "ready" && game.adopted?.version !== vRec.version ? `<button type="button" class="success small" data-action="adopt" data-game="${escapeHtml(game.id)}" data-version="${vRec.version}">Adopt v${vRec.version}</button>` : ""}
@@ -649,6 +656,17 @@
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ version }),
         });
+        await fetchState();
+      } else if (action === "stop-sandbox") {
+        btn.disabled = true;
+        btn.textContent = "Stopping...";
+        const res = await fetch(`/api/games/${encodeURIComponent(gameId)}/versions/${version}/stop-sandbox`, {
+          method: "POST",
+        });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          logFeed(`<strong>Stop sandbox error:</strong> ${escapeHtml(err.error || res.statusText)}`);
+        }
         await fetchState();
       }
     });
