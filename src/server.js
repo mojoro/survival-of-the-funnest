@@ -227,10 +227,14 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (method === "POST" && pathname === "/api/sandboxes/cleanup") {
-      const ids = store.listSandboxIds();
+      const ids = store.listSandboxIds({ excludeAdopted: true });
       const result = await deleteDaytonaSandboxes(ids);
       store.markSandboxesStopped(ids);
-      broadcast({ type: "cleanup", message: `Stopped ${result.removed} active Daytona sandbox(es).`, refresh: true });
+      broadcast({
+        type: "cleanup",
+        message: `Stopped ${result.removed} non-adopted Daytona sandbox(es) (adopted releases protected).`,
+        refresh: true,
+      });
       sendJson(res, 200, result);
       return;
     }

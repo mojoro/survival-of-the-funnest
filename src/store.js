@@ -337,12 +337,13 @@ export class StudioStore {
     return updatedCount;
   }
 
-  listSandboxIds() {
+  listSandboxIds({ excludeAdopted = false } = {}) {
     const { games } = this.listState();
     const ids = new Set();
     for (const g of games) {
+      const adoptedId = excludeAdopted ? g.adopted?.sandboxId : null;
       for (const v of g.versions) {
-        if (v.sandboxId) ids.add(v.sandboxId);
+        if (v.sandboxId && v.sandboxId !== adoptedId) ids.add(v.sandboxId);
       }
     }
     return [...ids];
