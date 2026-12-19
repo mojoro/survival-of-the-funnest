@@ -153,6 +153,7 @@ export class StudioStore {
     error = null,
     durationMs = null,
     screenshotBuffer = null,
+    blueprint = null,
   }) {
     const game = this.getGame(gameId);
     if (!game) throw new Error(`Game not found: ${gameId}`);
@@ -165,6 +166,14 @@ export class StudioStore {
     if (typeof html === "string" && html.length > 0) {
       fs.writeFileSync(path.join(versionDir, "index.html"), html, "utf8");
       htmlHash = sha256(html);
+    }
+
+    if (blueprint && typeof blueprint === "object") {
+      fs.writeFileSync(
+        path.join(versionDir, "blueprint.json"),
+        JSON.stringify(blueprint, null, 2),
+        "utf8",
+      );
     }
 
     let hasScreenshot = false;
@@ -188,6 +197,15 @@ export class StudioStore {
       sha256: htmlHash,
       hasSource: Boolean(htmlHash),
       hasScreenshot,
+      blueprintSummary: blueprint
+        ? {
+            genre: blueprint.genre,
+            artStyle: blueprint.artStyle,
+            powerupType: blueprint.powerupType,
+            hazardMode: blueprint.hazardMode,
+            twistRule: blueprint.twistRule,
+          }
+        : null,
       createdAt: new Date().toISOString(),
     };
 
@@ -274,6 +292,12 @@ export class StudioStore {
     const filePath = path.join(this.gamesDir, gameId, `v${Number(version)}`, "preview.png");
     if (!fs.existsSync(filePath)) return null;
     return fs.readFileSync(filePath);
+  }
+
+  getVersionBlueprint(gameId, version) {
+    const filePath = path.join(this.gamesDir, gameId, `v${Number(version)}`, "blueprint.json");
+    if (!fs.existsSync(filePath)) return null;
+    return JSON.parse(fs.readFileSync(filePath, "utf8"));
   }
 
   getAdoptedHtml(gameId) {

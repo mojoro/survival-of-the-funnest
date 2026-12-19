@@ -2,25 +2,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { runBrowserPlayabilityCheck } from "./browser-check.js";
-import { deleteDaytonaSandboxes, deployAndVerifyInDaytona, updateHtmlInDaytonaSandbox } from "./daytona.js";
-import { generateHtmlWithNosana } from "./nosana.js";
-import { buildGenerateMessages, buildRefineMessages, VARIANT_TWISTS } from "./prompts.js";
+import { deleteDaytonaSandboxes, deployAndVerifyInDaytona } from "./daytona.js";
+import { compileBlueprintToHtml, normalizeBlueprint } from "./game-engine.js";
+import { generateBlueprintWithNosana } from "./nosana.js";
+import { buildBlueprintMessages, buildRefineBlueprintMessages, VARIANT_TWISTS } from "./prompts.js";
 import { runStaticPlayabilityCheck } from "./smoke-check.js";
-
-function deriveGameTitle(prompt, html) {
-  const titleMatch = String(html || "").match(/<title>([^<]{2,60})<\/title>/i);
-  if (titleMatch) {
-    const t = titleMatch[1].trim();
-    if (t && !/^document|index|game$/i.test(t)) return t;
-  }
-  const words = String(prompt || "Untitled Game")
-    .replace(/[^a-zA-Z0-9\s-]/g, " ")
-    .trim()
-    .split(/\s+/)
-    .slice(0, 5)
-    .join(" ");
-  return words || "Untitled Game";
-}
 
 function mergeSmokeChecks(staticCheck, daytonaChecks = [], browserChecks = []) {
   const combined = [...(staticCheck?.checks || []), ...daytonaChecks, ...browserChecks];
@@ -40,62 +26,23 @@ export class GameStudioPipeline {
   constructor(
     store,
     {
-      generateHtml = generateHtmlWithNosana,
+      generateBlueprint = generateBlueprintWithNosana,
       deployInDaytona = deployAndVerifyInDaytona,
       browserCheck = runBrowserPlayabilityCheck,
-      updateSandboxHtml = updateHtmlInDaytonaSandbox,
       cleanupSandboxes = deleteDaytonaSandboxes,
       onEvent = () => {},
     } = {},
   ) {
     this.store = store;
-    this.generateHtml = generateHtml;
+    this.generateBlueprint = generateBlueprint;
     this.deployInDaytona = deployInDaytona;
     this.browserCheck = browserCheck;
-    this.updateSandboxHtml = updateSandboxHtml;
     this.cleanupSandboxes = cleanupSandboxes;
     this.onEvent = onEvent;
   }
 
-  async _verifyOrRepairInBrowser({ messages, gen, daytonaRes, label, genOpts = {} }) {
-    let currentGen = gen;
-    let browserRes = await this._runLiveBrowserCheck(daytonaRes.previewUrl);
-    if (browserRes.passed) {
-      return { gen: currentGen, browserRes };
-    }
-
-    const failedDetails = browserRes.checks
-      .filter((c) => !c.ok)
-      .map((c) => `${c.name}: ${c.detail}`)
-      .join("; ");
-
-    this._emit(
-      "browser_repair",
-      `${label} failed live Chromium playtest (${failedDetails}) — repairing on Nosana and hot-reloading Daytona sandbox...`,
-    );
-
-    try {
-      const repairMessages = [
-        ...messages,
-        { role: "assistant", content: currentGen.html },
-        {
-          role: "user",
-          content: `Your game booted in Daytona but FAILED live headless Chromium playtesting: (${failedDetails}). Fix those exact runtime/rendering bugs (ensure all variables are declared before use, draw the vibrant READY screen immediately on page load, and keep Space/Click controls responsive). Return ONLY the complete fixed <!DOCTYPE html>...</html>.`,
-        },
-      ];
-      const repaired = await this.generateHtml(repairMessages, genOpts);
-      const staticRepaired = runStaticPlayabilityCheck(repaired.html);
-      if (staticRepaired.passed && daytonaRes.sandboxId) {
-        await this.updateSandboxHtml(daytonaRes.sandboxId, repaired.html);
-        await new Promise((r) => setTimeout(r, 400));
-        currentGen = { ...repaired, staticCheck: staticRepaired };
-        browserRes = await this._runLiveBrowserCheck(daytonaRes.previewUrl);
-      }
-    } catch {
-      // Fall through with original failed browserRes
-    }
-
-    return { gen: currentGen, browserRes };
+  _emit(type, message, extra = {}) {
+    this.onEvent({ type, message, timestamp: new Date().toISOString(), ...extra });
   }
 
   async _runLiveBrowserCheck(previewUrl) {
@@ -118,41 +65,11 @@ export class GameStudioPipeline {
     }
   }
 
-  _emit(type, message, extra = {}) {
-    this.onEvent({ type, message, timestamp: new Date().toISOString(), ...extra });
-  }
-
-  async _generateWithOneRepair(messages, label, genOpts = {}) {
-    const first = await this.generateHtml(messages, genOpts);
-    const staticFirst = runStaticPlayabilityCheck(first.html);
-    if (staticFirst.passed) {
-      return { ...first, staticCheck: staticFirst };
-    }
-
-    const failedReasons = staticFirst.checks
-      .filter((c) => !c.ok)
-      .map((c) => `${c.name}: ${c.detail}`)
-      .join("; ");
-
-    this._emit("repair", `${label} failed static check (${failedReasons}) — running 1 fast repair pass on Nosana`);
-
-    const repairMessages = [
-      ...messages,
-      { role: "assistant", content: first.html },
-      {
-        role: "user",
-        content: `Your HTML failed automated playability checks (${failedReasons}). Fix those exact issues and return ONLY the complete, valid, self-contained HTML5 document starting with <!DOCTYPE html> and ending with </html>.`,
-      },
-    ];
-
-    const second = await this.generateHtml(repairMessages, genOpts);
-    const staticSecond = runStaticPlayabilityCheck(second.html);
-    return { ...second, staticCheck: staticSecond };
-  }
-
   /**
-   * Generates 1..3 contrasting game variants for an idea, smoke-tests each,
-   * boots passing ones in isolated Daytona sandboxes, and eliminates crashers.
+   * Generates 1..3 contrasting game variants using Nosana JSON Game Blueprints
+   * compiled into our battle-tested 60fps arcade engine kernel, boots each in an
+   * isolated Daytona sandbox, and runs full READY -> play -> Game Over -> restart
+   * headless browser verification.
    */
   async runIdea({ prompt, variantCount = 2, author = "team" }) {
     const count = Math.max(1, Math.min(3, Number(variantCount) || 2));
@@ -168,67 +85,60 @@ export class GameStudioPipeline {
       const startedAt = Date.now();
       const game = this.store.createGame({
         ideaId: idea.id,
-        title: `${deriveGameTitle(prompt)} (${String.fromCharCode(65 + i)})`,
+        title: `${prompt.slice(0, 32)} (${String.fromCharCode(65 + i)})`,
         prompt: idea.prompt,
         variantLabel: spec.label,
         stylePreset: spec.stylePreset,
         author,
       });
 
-      this._emit("variant_generating", `Generating ${spec.label} on Nosana...`, {
+      this._emit("variant_generating", `Designing ${spec.label} blueprint on Nosana...`, {
         ideaId: idea.id,
         gameId: game.id,
         refresh: true,
       });
 
       try {
-        const messages = buildGenerateMessages({
+        const messages = buildBlueprintMessages({
           prompt: idea.prompt,
           variantLabel: spec.label,
           twist: spec.twist,
           stylePreset: spec.stylePreset,
         });
 
-        const gen = await this._generateWithOneRepair(messages, spec.label, { endpointIndex: i });
+        const gen = await this.generateBlueprint(messages, { endpointIndex: i });
+        const blueprint = normalizeBlueprint(gen.blueprint, {
+          fallbackPrompt: idea.prompt,
+          forceStyle: spec.stylePreset,
+        });
+        const html = compileBlueprintToHtml(blueprint);
+        const staticCheck = runStaticPlayabilityCheck(html);
 
-        if (!gen.staticCheck.passed) {
+        if (!staticCheck.passed) {
           const { versionRecord } = this.store.addVersion(game.id, {
-            html: gen.html,
-            stylePreset: spec.stylePreset,
+            html,
+            blueprint,
+            stylePreset: blueprint.artStyle,
             model: gen.model,
-            smokeCheck: gen.staticCheck,
+            smokeCheck: staticCheck,
             status: "eliminated",
-            error: "Eliminated by static playability check before sandbox boot",
+            error: "Eliminated by static playability check",
             durationMs: Date.now() - startedAt,
-          });
-          this._emit("variant_eliminated", `${spec.label} eliminated (failed playability check)`, {
-            gameId: game.id,
-            version: versionRecord.version,
-            refresh: true,
           });
           return { game: this.store.getGame(game.id), versionRecord };
         }
 
-        this._emit("variant_booting", `Booting ${spec.label} in isolated Daytona sandbox...`, {
+        this._emit("variant_booting", `Booting ${blueprint.title} (${blueprint.genre}/${blueprint.artStyle}) in Daytona sandbox...`, {
           gameId: game.id,
         });
 
-        let finalGen = gen;
-        const daytonaRes = await this.deployInDaytona(finalGen.html);
+        const daytonaRes = await this.deployInDaytona(html);
         let browserRes = { passed: true, checks: [], screenshotBuffer: null };
         if (daytonaRes.passed && daytonaRes.previewUrl) {
-          this._emit("variant_verifying", `Running headless browser playability check on ${spec.label}...`, {
+          this._emit("variant_verifying", `Running READY -> play -> Game Over -> restart probe on ${blueprint.title}...`, {
             gameId: game.id,
           });
-          const verified = await this._verifyOrRepairInBrowser({
-            messages,
-            gen: finalGen,
-            daytonaRes,
-            label: spec.label,
-            genOpts: { endpointIndex: i },
-          });
-          finalGen = verified.gen;
-          browserRes = verified.browserRes;
+          browserRes = await this._runLiveBrowserCheck(daytonaRes.previewUrl);
           if (!browserRes.passed && daytonaRes.sandboxId) {
             await this.cleanupSandboxes([daytonaRes.sandboxId]).catch(() => {});
             daytonaRes.sandboxId = null;
@@ -236,20 +146,21 @@ export class GameStudioPipeline {
           }
         }
 
-        const smokeCheck = mergeSmokeChecks(finalGen.staticCheck, daytonaRes.checks, browserRes.checks);
+        const smokeCheck = mergeSmokeChecks(staticCheck, daytonaRes.checks, browserRes.checks);
         const status = daytonaRes.passed && browserRes.passed && smokeCheck.passed ? "ready" : "eliminated";
 
-        const niceTitle = deriveGameTitle(prompt, finalGen.html);
         const currentGame = this.store.getGame(game.id);
-        if (niceTitle && currentGame) {
-          currentGame.title = niceTitle;
+        if (currentGame) {
+          currentGame.title = blueprint.title;
+          currentGame.stylePreset = blueprint.artStyle;
           this.store._writeGameMeta(game.id, currentGame);
         }
 
         const { game: updatedGame, versionRecord } = this.store.addVersion(game.id, {
-          html: finalGen.html,
-          stylePreset: spec.stylePreset,
-          model: finalGen.model,
+          html,
+          blueprint,
+          stylePreset: blueprint.artStyle,
+          model: gen.model,
           sandboxId: daytonaRes.sandboxId,
           previewUrl: daytonaRes.previewUrl,
           smokeCheck,
@@ -262,8 +173,8 @@ export class GameStudioPipeline {
         this._emit(
           status === "ready" ? "variant_ready" : "variant_eliminated",
           status === "ready"
-            ? `${updatedGame.title} v1 LIVE on Daytona: ${daytonaRes.previewUrl}`
-            : `${updatedGame.title} eliminated during Daytona smoke test`,
+            ? `${updatedGame.title} v1 LIVE on Daytona (${smokeCheck.score}/${smokeCheck.total}): ${daytonaRes.previewUrl}`
+            : `${updatedGame.title} eliminated during playability check`,
           {
             gameId: updatedGame.id,
             version: versionRecord.version,
@@ -289,9 +200,7 @@ export class GameStudioPipeline {
       }
     };
 
-    // Run variants in parallel across available Nosana GPU nodes + isolated Daytona sandboxes
     const results = await Promise.all(variants.map((spec, i) => runOneVariant(spec, i)));
-
     const readyCount = results.filter((r) => r.versionRecord.status === "ready").length;
     this.store.updateIdea(idea.id, {
       status: readyCount > 0 ? "completed" : "failed",
@@ -305,9 +214,10 @@ export class GameStudioPipeline {
   }
 
   /**
-   * Refines a specific passing version into a new immutable version in its own
-   * Daytona sandbox. If refinement fails, the base version and any adopted
-   * snapshot remain completely untouched.
+   * Refines a passing version by mutating its JSON Game Blueprint on Nosana,
+   * compiling a new standalone build, booting it in a fresh Daytona sandbox,
+   * and verifying the full lifecycle. Previous versions and adopted builds
+   * are never overwritten.
    */
   async refineGame({ gameId, baseVersion, feedback, stylePreset }) {
     const game = this.store.getGame(gameId);
@@ -319,8 +229,9 @@ export class GameStudioPipeline {
       throw new Error(`Base version v${targetBase} is not a passing playable build.`);
     }
 
-    const baseHtml = this.store.getVersionHtml(gameId, targetBase);
-    if (!baseHtml) throw new Error(`Missing source HTML for v${targetBase}`);
+    const baseBlueprint =
+      this.store.getVersionBlueprint(gameId, targetBase) ||
+      normalizeBlueprint({ title: game.title, artStyle: baseRecord.stylePreset }, { fallbackPrompt: game.prompt });
 
     const startedAt = Date.now();
     this._emit(
@@ -330,50 +241,48 @@ export class GameStudioPipeline {
     );
 
     try {
-      const messages = buildRefineMessages({
+      const messages = buildRefineBlueprintMessages({
         prompt: game.prompt,
-        baseHtml,
+        baseBlueprint,
         feedback,
         stylePreset,
       });
 
-      const gen = await this._generateWithOneRepair(messages, `${game.title} refinement`);
-      if (!gen.staticCheck.passed) {
+      const gen = await this.generateBlueprint(messages, { endpointIndex: 0 });
+      const refinedBlueprint = normalizeBlueprint(
+        { ...baseBlueprint, ...gen.blueprint, _stylePaletteUpdated: Boolean(gen.blueprint?.palette) },
+        {
+          fallbackPrompt: game.prompt,
+          forceStyle: stylePreset || null,
+        },
+      );
+      const html = compileBlueprintToHtml(refinedBlueprint);
+      const staticCheck = runStaticPlayabilityCheck(html);
+
+      if (!staticCheck.passed) {
         const { game: updatedGame, versionRecord } = this.store.addVersion(gameId, {
-          html: gen.html,
+          html,
+          blueprint: refinedBlueprint,
           parentVersion: targetBase,
           feedback,
-          stylePreset: stylePreset || baseRecord.stylePreset,
+          stylePreset: refinedBlueprint.artStyle,
           model: gen.model,
-          smokeCheck: gen.staticCheck,
+          smokeCheck: staticCheck,
           status: "failed",
-          error: `Refinement failed playability check; v${targetBase} preserved`,
+          error: `Refinement failed static check; v${targetBase} preserved`,
           durationMs: Date.now() - startedAt,
-        });
-        this._emit("refine_failed", `Refinement failed check — v${targetBase} preserved safely`, {
-          gameId,
-          version: versionRecord.version,
-          refresh: true,
         });
         return { game: updatedGame, versionRecord };
       }
 
-      this._emit("refine_booting", `Booting refined ${game.title} in fresh Daytona sandbox...`, { gameId });
-      let finalGen = gen;
-      const daytonaRes = await this.deployInDaytona(finalGen.html);
+      this._emit("refine_booting", `Booting refined ${refinedBlueprint.title} in fresh Daytona sandbox...`, { gameId });
+      const daytonaRes = await this.deployInDaytona(html);
       let browserRes = { passed: true, checks: [], screenshotBuffer: null };
       if (daytonaRes.passed && daytonaRes.previewUrl) {
-        this._emit("refine_verifying", `Running headless browser playability check on refined ${game.title}...`, {
+        this._emit("refine_verifying", `Running full playability lifecycle probe on refined ${refinedBlueprint.title}...`, {
           gameId,
         });
-        const verified = await this._verifyOrRepairInBrowser({
-          messages,
-          gen: finalGen,
-          daytonaRes,
-          label: `${game.title} refinement`,
-        });
-        finalGen = verified.gen;
-        browserRes = verified.browserRes;
+        browserRes = await this._runLiveBrowserCheck(daytonaRes.previewUrl);
         if (!browserRes.passed && daytonaRes.sandboxId) {
           await this.cleanupSandboxes([daytonaRes.sandboxId]).catch(() => {});
           daytonaRes.sandboxId = null;
@@ -381,15 +290,16 @@ export class GameStudioPipeline {
         }
       }
 
-      const smokeCheck = mergeSmokeChecks(finalGen.staticCheck, daytonaRes.checks, browserRes.checks);
+      const smokeCheck = mergeSmokeChecks(staticCheck, daytonaRes.checks, browserRes.checks);
       const status = daytonaRes.passed && browserRes.passed && smokeCheck.passed ? "ready" : "failed";
 
       const { game: updatedGame, versionRecord } = this.store.addVersion(gameId, {
-        html: finalGen.html,
+        html,
+        blueprint: refinedBlueprint,
         parentVersion: targetBase,
         feedback,
-        stylePreset: stylePreset || baseRecord.stylePreset,
-        model: finalGen.model,
+        stylePreset: refinedBlueprint.artStyle,
+        model: gen.model,
         sandboxId: daytonaRes.sandboxId,
         previewUrl: daytonaRes.previewUrl,
         smokeCheck,
@@ -402,7 +312,7 @@ export class GameStudioPipeline {
       this._emit(
         status === "ready" ? "refine_ready" : "refine_failed",
         status === "ready"
-          ? `${updatedGame.title} v${versionRecord.version} LIVE: ${daytonaRes.previewUrl}`
+          ? `${updatedGame.title} v${versionRecord.version} LIVE (${smokeCheck.score}/${smokeCheck.total}): ${daytonaRes.previewUrl}`
           : `${updatedGame.title} refinement failed — v${targetBase} preserved`,
         {
           gameId,

@@ -3,55 +3,82 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { compileBlueprintToHtml, extractBlueprintJson, normalizeBlueprint } from "../src/game-engine.js";
 import { GameStudioPipeline } from "../src/pipeline.js";
 import { extractHtmlDocument, runStaticPlayabilityCheck } from "../src/smoke-check.js";
 import { StudioStore } from "../src/store.js";
 
-const VALID_GAME_HTML = `<!DOCTYPE html>
-<html>
-<head><title>Tax Flappy</title></head>
-<body>
-<canvas id="game" width="800" height="500"></canvas>
-<script>
-const canvas = document.getElementById('game');
-const ctx = canvas.getContext('2d');
-let score = 0;
-let gameOver = false;
-function restart() { score = 0; gameOver = false; }
-window.addEventListener('keydown', (e) => { if (e.code === 'Space') score++; });
-function loop() { ctx.clearRect(0, 0, 800, 500); requestAnimationFrame(loop); }
-requestAnimationFrame(loop);
-</script>
-</body>
-</html>`;
+const SAMPLE_BLUEPRINT_V1 = {
+  genre: "flappy",
+  artStyle: "default",
+  title: "Tax Flap: Audit Run",
+  subtitle: "Dodge IRS beams and grab deductions",
+  heroLabel: "Taxpayer",
+  hazardLabel: "IRS Beam",
+  collectibleLabel: "Deduction",
+  collectibleSymbol: "$",
+  powerupLabel: "Tax Shield",
+  mechanics: {
+    powerupType: "shield",
+    hazardMode: "oscillating",
+    collectibleValue: 2,
+    twistRule: "Audit beams oscillate faster as your deductions grow",
+  },
+  copy: {
+    scoreUnit: "DEDUCTIONS",
+    gameOverTitle: "AUDITED!",
+    gameOverQuip: "Should have filed an extension!",
+  },
+  physics: {
+    gravity: 1180,
+    flapVelocity: -395,
+    scrollSpeed: 260,
+    gapSize: 164,
+  },
+};
 
-const REFINED_GAME_HTML = VALID_GAME_HTML.replace("Tax Flappy", "Tax Flappy Boss Edition").replace(
-  "score++",
-  "score += 2",
-);
-
-const BROKEN_SYNTAX_HTML = `<!DOCTYPE html>
-<html><body><canvas id="game"></canvas><script>
-function broken( { const x = ;
-</script></body></html>`;
+const SAMPLE_BLUEPRINT_V2 = {
+  ...SAMPLE_BLUEPRINT_V1,
+  artStyle: "pixel-16bit",
+  title: "Tax Flap: 16-Bit Audit",
+  mechanics: {
+    ...SAMPLE_BLUEPRINT_V1.mechanics,
+    hazardMode: "boss_wave",
+    twistRule: "Golden Refund Shield absorbs audit hits",
+  },
+};
 
 test("extractHtmlDocument strips qwen <think> blocks and markdown fences", () => {
-  const raw = `<think>Let's plan this game carefully.</think>\n\`\`\`html\n${VALID_GAME_HTML}\n\`\`\``;
+  const html = compileBlueprintToHtml(SAMPLE_BLUEPRINT_V1);
+  const raw = `<think>Planning the tax game...</think>\n\`\`\`html\n${html}\n\`\`\``;
   const extracted = extractHtmlDocument(raw);
   assert.ok(extracted.startsWith("<!DOCTYPE html>"));
   assert.ok(extracted.endsWith("</html>"));
   assert.ok(!extracted.includes("<think>"));
 });
 
-test("static playability check passes valid game and rejects broken syntax", () => {
-  const pass = runStaticPlayabilityCheck(VALID_GAME_HTML);
-  assert.equal(pass.passed, true);
-  assert.equal(pass.score, pass.total);
+test("blueprint compiler clamps out-of-range physics and produces valid self-contained HTML5 games across all 3 genres", () => {
+  const wild = normalizeBlueprint({
+    genre: "flappy",
+    physics: { gravity: 0.5, scrollSpeed: 3.5, flapVelocity: -8.5 }, // classic 9B broken physics!
+  });
+  assert.ok(wild.physics.gravity >= 950, "gravity must be clamped to px/sec");
+  assert.ok(wild.physics.scrollSpeed >= 210, "scrollSpeed must be clamped to px/sec");
+  assert.ok(wild.physics.flapVelocity <= -340, "flapVelocity must be clamped to px/sec");
 
-  const fail = runStaticPlayabilityCheck(BROKEN_SYNTAX_HTML);
-  assert.equal(fail.passed, false);
-  const syntax = fail.checks.find((c) => c.name === "js_syntax_valid");
-  assert.equal(syntax.ok, false);
+  for (const genre of ["flappy", "arena", "shooter"]) {
+    const html = compileBlueprintToHtml({ ...SAMPLE_BLUEPRINT_V1, genre });
+    const check = runStaticPlayabilityCheck(html);
+    assert.equal(check.passed, true, `compiled ${genre} build should pass static playability checks`);
+    assert.equal(check.score, check.total);
+  }
+});
+
+test("extractBlueprintJson parses fenced JSON with thinking blocks", () => {
+  const raw = `<think>choosing palette</think>\n\`\`\`json\n${JSON.stringify(SAMPLE_BLUEPRINT_V1)}\n\`\`\``;
+  const parsed = extractBlueprintJson(raw);
+  assert.equal(parsed.title, "Tax Flap: Audit Run");
+  assert.equal(parsed.genre, "flappy");
 });
 
 test("pipeline preserves previous working version on failed refinement and keeps adopted release immutable", async () => {
@@ -59,12 +86,11 @@ test("pipeline preserves previous working version on failed refinement and keeps
   try {
     const store = new StudioStore(tmpDir);
     let callCount = 0;
-    const mockGenerate = async () => {
+    const mockGenerateBlueprint = async () => {
       callCount++;
-      if (callCount === 1) return { html: VALID_GAME_HTML, model: "mock-qwen" };
-      if (callCount === 2) return { html: REFINED_GAME_HTML, model: "mock-qwen" };
-      // Refinement failure (both initial & repair fail syntax)
-      return { html: BROKEN_SYNTAX_HTML, model: "mock-qwen" };
+      if (callCount === 1) return { blueprint: SAMPLE_BLUEPRINT_V1, model: "gemma4:31b" };
+      if (callCount === 2) return { blueprint: SAMPLE_BLUEPRINT_V2, model: "gemma4:31b" };
+      throw new Error("Simulated Nosana timeout on v3");
     };
     let sbSeq = 0;
     const mockDeploy = async () => {
@@ -78,13 +104,16 @@ test("pipeline preserves previous working version on failed refinement and keeps
     };
 
     const pipeline = new GameStudioPipeline(store, {
-      generateHtml: mockGenerate,
+      generateBlueprint: mockGenerateBlueprint,
       deployInDaytona: mockDeploy,
       browserCheck: async () => ({
         passed: true,
         checks: [
-          { name: "canvas_non_blank", ok: true, detail: "20 colors" },
-          { name: "controls_respond", ok: true, detail: "mutated" },
+          { name: "canvas_non_blank", ok: true, detail: "24 colors" },
+          { name: "ready_persists", ok: true, detail: "READY" },
+          { name: "controls_start_and_move", ok: true, detail: "PLAYING" },
+          { name: "gameover_reachable", ok: true, detail: "GAMEOVER" },
+          { name: "restart_second_run", ok: true, detail: "runCount=2" },
           { name: "browser_no_errors", ok: true, detail: "0 errors" },
         ],
       }),
@@ -97,12 +126,13 @@ test("pipeline preserves previous working version on failed refinement and keeps
     const gameId = results[0].game.id;
     assert.equal(results[0].game.latestWorkingVersion, 1);
     assert.equal(results[0].game.stage, "playable");
+    assert.ok(store.getVersionBlueprint(gameId, 1));
 
     // 2. Refine into v2
     const ref2 = await pipeline.refineGame({
       gameId,
       baseVersion: 1,
-      feedback: "Add IRS boss drone",
+      feedback: "Add IRS boss waves and 16-bit pixel art",
       stylePreset: "pixel-16bit",
     });
     assert.equal(ref2.versionRecord.version, 2);
@@ -114,13 +144,13 @@ test("pipeline preserves previous working version on failed refinement and keeps
     assert.equal(adoptedGame.stage, "adopted");
     assert.equal(adoptedGame.adopted.version, 2);
     const adoptedSnapshotBefore = store.getAdoptedHtml(gameId);
-    assert.ok(adoptedSnapshotBefore.html.includes("Tax Flappy Boss Edition"));
+    assert.ok(adoptedSnapshotBefore.html.includes("Tax Flap: 16-Bit Audit"));
 
     // 4. Subsequent failed refinement must NOT overwrite v2 or adopted snapshot
     const ref3 = await pipeline.refineGame({
       gameId,
       baseVersion: 2,
-      feedback: "Experimental broken tweak",
+      feedback: "Experimental failing tweak",
     });
     assert.equal(ref3.versionRecord.version, 3);
     assert.equal(ref3.versionRecord.status, "failed");
@@ -133,34 +163,33 @@ test("pipeline preserves previous working version on failed refinement and keeps
   }
 });
 
-test("blank-canvas browser probe failure eliminates variant and tears down its Daytona sandbox", async () => {
+test("failed browser lifecycle check eliminates variant and tears down its Daytona sandbox", async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "sotf-elim-"));
   try {
     const store = new StudioStore(tmpDir);
     const deleted = [];
     const pipeline = new GameStudioPipeline(store, {
-      generateHtml: async () => ({ html: VALID_GAME_HTML, model: "mock-qwen" }),
+      generateBlueprint: async () => ({ blueprint: SAMPLE_BLUEPRINT_V1, model: "gemma4:31b" }),
       deployInDaytona: async () => ({
         passed: true,
-        sandboxId: "sb_blank_canvas",
-        previewUrl: "https://8080-sb_blank_canvas.daytona.test",
+        sandboxId: "sb_bad_probe",
+        previewUrl: "https://8080-sb_bad_probe.daytona.test",
         checks: [{ name: "sandbox_http_200", ok: true, detail: "HTTP 200" }],
       }),
       browserCheck: async () => ({
         passed: false,
-        checks: [{ name: "canvas_non_blank", ok: false, detail: "1 color bucket (blank canvas)" }],
+        checks: [{ name: "restart_second_run", ok: false, detail: "Space did not restart" }],
       }),
-      updateSandboxHtml: async () => ({ ok: true }),
       cleanupSandboxes: async (ids) => {
         deleted.push(...ids);
         return { removed: ids.length, errors: [] };
       },
     });
 
-    const { results } = await pipeline.runIdea({ prompt: "Black screen test", variantCount: 1 });
+    const { results } = await pipeline.runIdea({ prompt: "Restart failure test", variantCount: 1 });
     assert.equal(results[0].versionRecord.status, "eliminated");
     assert.equal(results[0].versionRecord.sandboxId, null);
-    assert.deepEqual(deleted, ["sb_blank_canvas"]);
+    assert.deepEqual(deleted, ["sb_bad_probe"]);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
