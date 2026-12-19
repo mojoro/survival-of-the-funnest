@@ -1,0 +1,706 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Survival of the Funnest — Alook x Nosana x Daytona Game Studio</title>
+  <style>
+    :root {
+      --bg: #0b0d12;
+      --surface: #131722;
+      --surface-2: #1a2030;
+      --border: #263044;
+      --text: #edf2ff;
+      --muted: #8b99b5;
+      --accent: #6c8cff;
+      --accent-2: #34d399;
+      --warn: #fbbf24;
+      --danger: #f87171;
+      --purple: #a78bfa;
+      --radius: 12px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+      background: radial-gradient(circle at top right, #161d30 0%, var(--bg) 55%);
+      color: var(--text);
+      min-height: 100vh;
+    }
+    header {
+      border-bottom: 1px solid var(--border);
+      background: rgba(11, 13, 18, 0.85);
+      backdrop-filter: blur(12px);
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      padding: 14px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .logo {
+      width: 36px;
+      height: 36px;
+      border-radius: 10px;
+      background: linear-gradient(135deg, var(--accent), var(--purple));
+      display: grid;
+      place-items: center;
+      font-weight: 800;
+      font-size: 18px;
+      color: #fff;
+    }
+    .brand h1 {
+      margin: 0;
+      font-size: 18px;
+      letter-spacing: -0.02em;
+    }
+    .brand p {
+      margin: 2px 0 0;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .pills {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+    .pill {
+      font-size: 12px;
+      padding: 5px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--muted);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--muted);
+    }
+    .dot.ok { background: var(--accent-2); box-shadow: 0 0 8px var(--accent-2); }
+    .dot.warn { background: var(--warn); }
+    main {
+      max-width: 1440px;
+      margin: 0 auto;
+      padding: 20px 24px 48px;
+    }
+    .composer {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px;
+      margin-bottom: 20px;
+      display: grid;
+      grid-template-columns: 1fr auto auto;
+      gap: 12px;
+      align-items: center;
+    }
+    @media (max-width: 860px) {
+      .composer { grid-template-columns: 1fr; }
+    }
+    input[type="text"], textarea, select {
+      background: var(--surface-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-size: 14px;
+      width: 100%;
+      outline: none;
+    }
+    input[type="text"]:focus, textarea:focus, select:focus {
+      border-color: var(--accent);
+    }
+    button {
+      background: var(--accent);
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      padding: 10px 16px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: opacity 0.15s, transform 0.1s;
+      white-space: nowrap;
+    }
+    button:hover:not(:disabled) { opacity: 0.92; }
+    button:active:not(:disabled) { transform: scale(0.98); }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    button.secondary {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--text);
+    }
+    button.success { background: #10b981; }
+    button.danger { background: #dc2626; }
+    button.small { padding: 6px 10px; font-size: 12px; }
+
+    .feed {
+      background: rgba(19, 23, 34, 0.7);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 10px 14px;
+      margin-bottom: 20px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+      color: var(--muted);
+      max-height: 92px;
+      overflow-y: auto;
+    }
+    .feed-line { margin: 2px 0; }
+    .feed-line strong { color: var(--text); }
+
+    .board {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 16px;
+      align-items: start;
+    }
+    @media (max-width: 1080px) {
+      .board { grid-template-columns: 1fr; }
+    }
+    .lane {
+      background: rgba(19, 23, 34, 0.65);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 14px;
+      min-height: 300px;
+    }
+    .lane-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 12px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--border);
+    }
+    .lane-head h2 {
+      margin: 0;
+      font-size: 14px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+    }
+    .count {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 2px 8px;
+      font-size: 12px;
+      color: var(--text);
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px;
+      margin-bottom: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .card.adopted {
+      border-color: rgba(52, 211, 153, 0.6);
+      box-shadow: 0 0 0 1px rgba(52, 211, 153, 0.2);
+    }
+    .card-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 8px;
+    }
+    .card-title {
+      font-weight: 700;
+      font-size: 15px;
+      margin: 0;
+    }
+    .card-sub {
+      font-size: 12px;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+    .badge {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--muted);
+      white-space: nowrap;
+    }
+    .badge.pass { border-color: rgba(52,211,153,0.5); color: var(--accent-2); }
+    .badge.fail { border-color: rgba(248,113,113,0.5); color: var(--danger); }
+    .badge.adopted { background: rgba(16,185,129,0.18); border-color: var(--accent-2); color: var(--accent-2); }
+
+    .checks {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+    }
+    .chk {
+      font-size: 11px;
+      padding: 2px 7px;
+      border-radius: 6px;
+      background: var(--surface-2);
+      color: var(--muted);
+    }
+    .chk.ok { color: #86efac; background: rgba(16,185,129,0.12); }
+    .chk.bad { color: #fca5a5; background: rgba(239,68,68,0.12); }
+
+    .versions {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .vbtn {
+      padding: 4px 9px;
+      font-size: 11px;
+      border-radius: 6px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--muted);
+    }
+    .vbtn.active {
+      border-color: var(--accent);
+      color: var(--text);
+      background: rgba(108,140,255,0.18);
+    }
+    .vbtn.failed {
+      border-color: rgba(248,113,113,0.4);
+      color: #fca5a5;
+    }
+    .actions {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    a.btn-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      text-decoration: none;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: 8px;
+      padding: 6px 10px;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    a.btn-link:hover { border-color: var(--accent); }
+
+    .refine-box {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .empty {
+      color: var(--muted);
+      font-size: 13px;
+      text-align: center;
+      padding: 28px 12px;
+      border: 1px dashed var(--border);
+      border-radius: 10px;
+    }
+
+    dialog {
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      width: min(980px, 94vw);
+      max-width: 980px;
+      padding: 0;
+      box-shadow: 0 24px 80px rgba(0, 0, 0, 0.7);
+    }
+    dialog::backdrop { background: rgba(0, 0, 0, 0.75); backdrop-filter: blur(4px); }
+    .modal-head {
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+    }
+    .modal-body iframe {
+      width: 100%;
+      height: 580px;
+      border: 0;
+      background: #000;
+      display: block;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <div class="logo">SF</div>
+      <div>
+        <h1>Survival of the Funnest</h1>
+        <p>Alook Control Center &middot; Nosana Open-Model Generation &middot; Daytona Isolated Sandboxes</p>
+      </div>
+    </div>
+    <div class="pills">
+      <span class="pill"><span id="dot-nosana" class="dot"></span><span id="lbl-nosana">Nosana</span></span>
+      <span class="pill"><span id="dot-daytona" class="dot"></span><span id="lbl-daytona">Daytona</span></span>
+      <button class="secondary small" id="btn-refresh">Refresh</button>
+      <button class="secondary small" id="btn-cleanup" title="Stop active Daytona sandboxes to conserve credits">Cleanup Sandboxes</button>
+    </div>
+  </header>
+
+  <main>
+    <form class="composer" id="idea-form">
+      <input
+        id="idea-prompt"
+        type="text"
+        placeholder='Drop a game idea (e.g. "Flappy Bird, but with taxes — dodge IRS audits & collect deductions")'
+        required
+      />
+      <select id="variant-count" style="width: 155px">
+        <option value="1">1 Playable Build</option>
+        <option value="2" selected>2 Parallel Variants</option>
+        <option value="3">3 Parallel Variants</option>
+      </select>
+      <button type="submit" id="btn-generate">Generate &amp; Boot on Daytona</button>
+    </form>
+
+    <div class="feed" id="event-feed">
+      <div class="feed-line"><strong>Studio ready.</strong> Submit an idea above or drive directly from Alook chat.</div>
+    </div>
+
+    <div class="board">
+      <section class="lane">
+        <div class="lane-head">
+          <h2>1. Playable Variants (Daytona)</h2>
+          <span class="count" id="cnt-playable">0</span>
+        </div>
+        <div id="lane-playable"></div>
+      </section>
+
+      <section class="lane">
+        <div class="lane-head">
+          <h2>2. Refinement Lab</h2>
+          <span class="count" id="cnt-refining">0</span>
+        </div>
+        <div id="lane-refining"></div>
+      </section>
+
+      <section class="lane">
+        <div class="lane-head">
+          <h2>3. Adopted Releases (Immutable)</h2>
+          <span class="count" id="cnt-adopted">0</span>
+        </div>
+        <div id="lane-adopted"></div>
+      </section>
+    </div>
+  </main>
+
+  <dialog id="preview-modal">
+    <div class="modal-head">
+      <div>
+        <strong id="modal-title">Playable Preview</strong>
+        <span id="modal-meta" style="color: var(--muted); font-size: 12px; margin-left: 8px;"></span>
+      </div>
+      <div class="actions">
+        <a id="modal-daytona-link" class="btn-link" href="#" target="_blank" rel="noopener">Open Daytona Sandbox &nearr;</a>
+        <a id="modal-download-link" class="btn-link" href="#">Download HTML</a>
+        <button class="secondary small" id="modal-close">Close</button>
+      </div>
+    </div>
+    <div class="modal-body">
+      <iframe id="preview-frame" sandbox="allow-scripts allow-pointer-lock"></iframe>
+    </div>
+  </dialog>
+
+  <script>
+    const state = { games: [], ideas: [], selectedVersion: {} };
+
+    function logFeed(msg) {
+      const feed = document.getElementById("event-feed");
+      const line = document.createElement("div");
+      line.className = "feed-line";
+      const time = new Date().toLocaleTimeString();
+      line.innerHTML = `<span style="color:#64748b">[${time}]</span> ${msg}`;
+      feed.prepend(line);
+      while (feed.children.length > 30) feed.removeChild(feed.lastChild);
+    }
+
+    function escapeHtml(str) {
+      return String(str || "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    async function fetchState() {
+      const res = await fetch("/api/state");
+      const data = await res.json();
+      state.games = data.games || [];
+      state.ideas = data.ideas || [];
+
+      const dn = document.getElementById("dot-nosana");
+      const dd = document.getElementById("dot-daytona");
+      dn.className = "dot " + (data.health?.nosanaConfigured ? "ok" : "warn");
+      dd.className = "dot " + (data.health?.daytonaConfigured ? "ok" : "warn");
+      document.getElementById("lbl-nosana").textContent = data.health?.nosanaModel
+        ? `Nosana (${data.health.nosanaModel})`
+        : "Nosana";
+      document.getElementById("lbl-daytona").textContent = data.health?.daytonaConfigured
+        ? "Daytona Ready"
+        : "Daytona Unconfigured";
+
+      renderBoard();
+    }
+
+    function getSelectedVersion(game) {
+      const chosen = state.selectedVersion[game.id];
+      if (chosen && game.versions.some((v) => v.version === chosen)) return chosen;
+      if (game.adopted) return game.adopted.version;
+      return game.latestWorkingVersion || (game.versions.at(-1)?.version ?? null);
+    }
+
+    function openPreview(game, vRec) {
+      const modal = document.getElementById("preview-modal");
+      document.getElementById("modal-title").textContent = `${game.title} — v${vRec.version}`;
+      document.getElementById("modal-meta").textContent = vRec.sandboxId ? `Sandbox: ${vRec.sandboxId}` : "Local snapshot";
+      const dLink = document.getElementById("modal-daytona-link");
+      if (vRec.previewUrl) {
+        dLink.href = vRec.previewUrl;
+        dLink.style.display = "inline-flex";
+      } else {
+        dLink.style.display = "none";
+      }
+      document.getElementById("modal-download-link").href = `/api/games/${encodeURIComponent(game.id)}/versions/${vRec.version}/download`;
+      document.getElementById("preview-frame").src = `/api/games/${encodeURIComponent(game.id)}/versions/${vRec.version}/preview`;
+      modal.showModal();
+    }
+
+    function renderGameCard(game) {
+      const vNum = getSelectedVersion(game);
+      const vRec = game.versions.find((v) => v.version === vNum) || game.versions.at(-1);
+      const isAdopted = Boolean(game.adopted);
+      const card = document.createElement("article");
+      card.className = `card ${isAdopted ? "adopted" : ""}`;
+
+      const badgeHtml = isAdopted
+        ? `<span class="badge adopted">Adopted v${game.adopted.version}</span>`
+        : vRec?.status === "ready"
+          ? `<span class="badge pass">Playable v${vRec.version}</span>`
+          : `<span class="badge fail">${escapeHtml(vRec?.status || "pending")}</span>`;
+
+      const checksHtml = (vRec?.smokeCheck?.checks || [])
+        .map((c) => `<span class="chk ${c.ok ? "ok" : "bad"}" title="${escapeHtml(c.detail)}">${c.ok ? "✓" : "✕"} ${escapeHtml(c.name)}</span>`)
+        .join("");
+
+      const versionsHtml = game.versions
+        .map((v) => {
+          const cls = [
+            "vbtn",
+            v.version === vNum ? "active" : "",
+            v.status !== "ready" ? "failed" : "",
+          ].join(" ");
+          const star = game.adopted?.version === v.version ? " ★" : "";
+          return `<button type="button" class="${cls}" data-action="select-v" data-game="${escapeHtml(game.id)}" data-version="${v.version}">v${v.version}${star}</button>`;
+        })
+        .join("");
+
+      const refineSection =
+        game.stage === "refining" || game.stage === "adopted"
+          ? `<div class="refine-box">
+              <div style="font-size:12px;color:var(--muted);">Refine from <strong>v${vRec?.version || game.latestWorkingVersion}</strong> (previous versions &amp; adopted build stay untouched)</div>
+              <input type="text" id="fb-${escapeHtml(game.id)}" placeholder='e.g. "Add boss IRS drone every 10 points &amp; speed up controls"' />
+              <div style="display:flex;gap:8px;">
+                <select id="style-${escapeHtml(game.id)}">
+                  <option value="">Keep current art style</option>
+                  <option value="pixel-16bit">16-Bit Pixel Art</option>
+                  <option value="cel-neon">Cel-Shaded Neon</option>
+                  <option value="noir-4color">4-Color Noir</option>
+                  <option value="default">Arcade Crisp</option>
+                </select>
+                <button type="button" class="small" data-action="refine" data-game="${escapeHtml(game.id)}" data-version="${vRec?.version || game.latestWorkingVersion}">Run Refinement</button>
+              </div>
+            </div>`
+          : "";
+
+      const adoptedBox = isAdopted
+        ? `<div style="font-size:12px;padding:8px 10px;border-radius:8px;background:rgba(16,185,129,0.1);border:1px solid rgba(52,211,153,0.35);">
+            <strong>Immutable Release:</strong> v${game.adopted.version} &middot; SHA <code>${escapeHtml((game.adopted.sha256 || "").slice(0, 10))}</code>
+            <div style="margin-top:6px;" class="actions">
+              ${game.adopted.previewUrl ? `<a class="btn-link" href="${escapeHtml(game.adopted.previewUrl)}" target="_blank" rel="noopener">Daytona Live URL &nearr;</a>` : ""}
+              <a class="btn-link" href="/api/games/${encodeURIComponent(game.id)}/adopted/download">Download Adopted Source</a>
+            </div>
+          </div>`
+        : "";
+
+      card.innerHTML = `
+        <div class="card-top">
+          <div>
+            <h3 class="card-title">${escapeHtml(game.title)}</h3>
+            <div class="card-sub">${escapeHtml(game.variantLabel)} &middot; "${escapeHtml(game.prompt)}"</div>
+          </div>
+          ${badgeHtml}
+        </div>
+        ${vRec?.hasScreenshot ? `<img src="/api/games/${encodeURIComponent(game.id)}/versions/${vRec.version}/screenshot.png" alt="${escapeHtml(game.title)} preview" style="width:100%;aspect-ratio:16/10;object-fit:cover;border-radius:8px;border:1px solid var(--border);cursor:pointer;" onclick="this.closest('article').querySelector('button[data-action=play]')?.click()" />` : ""}
+        <div class="versions">${versionsHtml}</div>
+        ${vRec?.feedback ? `<div class="card-sub">Refinement note: "${escapeHtml(vRec.feedback)}"</div>` : ""}
+        ${vRec?.error ? `<div class="card-sub" style="color:var(--danger);">Error: ${escapeHtml(vRec.error)}</div>` : ""}
+        <div class="checks">${checksHtml}</div>
+        <div class="actions">
+          ${vRec?.hasSource ? `<button type="button" class="small" data-action="play" data-game="${escapeHtml(game.id)}" data-version="${vRec.version}">Play v${vRec.version}</button>` : ""}
+          ${vRec?.previewUrl ? `<a class="btn-link" href="${escapeHtml(vRec.previewUrl)}" target="_blank" rel="noopener">Daytona Preview &nearr;</a>` : ""}
+          ${vRec?.hasSource ? `<a class="btn-link" href="/api/games/${encodeURIComponent(game.id)}/versions/${vRec.version}/download">Source .html</a>` : ""}
+          ${game.stage === "playable" && vRec?.status === "ready" ? `<button type="button" class="secondary small" data-action="promote" data-game="${escapeHtml(game.id)}">Promote to Refine &rarr;</button>` : ""}
+          ${vRec?.status === "ready" && game.adopted?.version !== vRec.version ? `<button type="button" class="success small" data-action="adopt" data-game="${escapeHtml(game.id)}" data-version="${vRec.version}">Adopt v${vRec.version}</button>` : ""}
+        </div>
+        ${refineSection}
+        ${adoptedBox}
+      `;
+
+      return card;
+    }
+
+    function renderBoard() {
+      const lanes = {
+        playable: document.getElementById("lane-playable"),
+        refining: document.getElementById("lane-refining"),
+        adopted: document.getElementById("lane-adopted"),
+      };
+      for (const el of Object.values(lanes)) el.innerHTML = "";
+
+      const buckets = { playable: [], refining: [], adopted: [] };
+      for (const g of state.games) {
+        if (g.stage === "adopted") buckets.adopted.push(g);
+        else if (g.stage === "refining") buckets.refining.push(g);
+        else buckets.playable.push(g);
+      }
+
+      for (const key of ["playable", "refining", "adopted"]) {
+        document.getElementById(`cnt-${key}`).textContent = String(buckets[key].length);
+        if (buckets[key].length === 0) {
+          lanes[key].innerHTML = `<div class="empty">No games in this stage yet.</div>`;
+        } else {
+          for (const g of buckets[key]) lanes[key].appendChild(renderGameCard(g));
+        }
+      }
+    }
+
+    document.body.addEventListener("click", async (e) => {
+      const btn = e.target.closest("button[data-action]");
+      if (!btn) return;
+      const action = btn.dataset.action;
+      const gameId = btn.dataset.game;
+      const version = Number(btn.dataset.version);
+      const game = state.games.find((g) => g.id === gameId);
+
+      if (action === "select-v") {
+        state.selectedVersion[gameId] = version;
+        renderBoard();
+      } else if (action === "play" && game) {
+        const vRec = game.versions.find((v) => v.version === version);
+        if (vRec) openPreview(game, vRec);
+      } else if (action === "promote") {
+        btn.disabled = true;
+        await fetch(`/api/games/${encodeURIComponent(gameId)}/promote`, { method: "POST" });
+        await fetchState();
+      } else if (action === "refine") {
+        const feedback = document.getElementById(`fb-${gameId}`)?.value?.trim() || "";
+        const stylePreset = document.getElementById(`style-${gameId}`)?.value || "";
+        if (!feedback && !stylePreset) {
+          logFeed("<strong>Refinement skipped:</strong> enter feedback or pick an art style first.");
+          return;
+        }
+        btn.disabled = true;
+        btn.textContent = "Refining...";
+        const res = await fetch(`/api/games/${encodeURIComponent(gameId)}/refine`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ baseVersion: version, feedback, stylePreset: stylePreset || undefined }),
+        });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          logFeed(`<strong>Refine error:</strong> ${escapeHtml(err.error || res.statusText)}`);
+        }
+        await fetchState();
+      } else if (action === "adopt") {
+        btn.disabled = true;
+        await fetch(`/api/games/${encodeURIComponent(gameId)}/adopt`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ version }),
+        });
+        await fetchState();
+      }
+    });
+
+    document.getElementById("idea-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const input = document.getElementById("idea-prompt");
+      const prompt = input.value.trim();
+      const variantCount = Number(document.getElementById("variant-count").value || 2);
+      if (!prompt) return;
+
+      const btn = document.getElementById("btn-generate");
+      btn.disabled = true;
+      btn.textContent = "Generating...";
+      try {
+        const res = await fetch("/api/ideas", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ prompt, variantCount }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Failed to start idea");
+        logFeed(`<strong>Started:</strong> "${escapeHtml(prompt)}" (${variantCount} variant${variantCount > 1 ? "s" : ""})`);
+        input.value = "";
+      } catch (err) {
+        logFeed(`<strong>Error:</strong> ${escapeHtml(err.message)}`);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Generate & Boot on Daytona";
+      }
+    });
+
+    document.getElementById("modal-close").addEventListener("click", () => {
+      document.getElementById("preview-frame").src = "about:blank";
+      document.getElementById("preview-modal").close();
+    });
+    document.getElementById("btn-refresh").addEventListener("click", fetchState);
+    document.getElementById("btn-cleanup").addEventListener("click", async () => {
+      const res = await fetch("/api/sandboxes/cleanup", { method: "POST" });
+      const data = await res.json();
+      logFeed(`<strong>Cleanup:</strong> removed ${data.removed ?? 0} sandbox(es).`);
+    });
+
+    const evtSource = new EventSource("/api/events");
+    evtSource.onmessage = (ev) => {
+      try {
+        const payload = JSON.parse(ev.data);
+        if (payload.message) logFeed(`<strong>${escapeHtml(payload.type || "event")}:</strong> ${escapeHtml(payload.message)}`);
+        if (payload.refresh) fetchState();
+      } catch {}
+    };
+
+    fetchState();
+  </script>
+</body>
+</html>
