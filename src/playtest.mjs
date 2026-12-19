@@ -92,6 +92,65 @@ export async function playtest(url, { outDir = "playtest-out", tag = "pt", hookl
   // engine puts at a safe mid-level), so progression can actually be observed instead of dying to gravity.
   let flapLine = null;
   const keepAlive = async (ms) => { const t = Date.now(); while (Date.now() - t < ms) { const c = await state(); if (c?.state === "playing" && c.y > flapLine) await page.keyboard.press("Space"); await sleep(50); } };
+  // A/B control test. An in-page rAF recorder samples the player every frame. Each pair has
+  // (A) a control mark with NO input and (B) one real Playwright key press. For both, fit a quadratic to the
+  // 150ms before the mark (the game's natural trajectory), predict the next 150ms and take the max deviation.
+  // Input must bend the path well beyond what the game does on its own: B > max(8px, 3*A, 4*fitNoise).
+  // Pairs where the run is not PLAYING throughout are discarded. Pass = at least 2 of 3 valid pairs.
+  const installRecorder = () => page.evaluate(() => {
+    if (window.__ptRec) { window.__ptRec.samples = []; return; }
+    const rec = (window.__ptRec = { samples: [] });
+    const tick = () => {
+      const g = window.__GAME_STATE__;
+      if (g) rec.samples.push({ t: performance.now(), x: +g.playerX, y: +g.playerY, st: g.state });
+      if (rec.samples.length > 4000) rec.samples.splice(0, 2000);
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+  const nowInPage = () => page.evaluate(() => performance.now());
+  const fitDev = (samples, T, preMs = 150, postFrom = 30, postMs = 150) => {
+    const pre = samples.filter((p) => p.t > T - preMs && p.t <= T);
+    const post = samples.filter((p) => p.t > T + postFrom && p.t <= T + postMs);
+    if (pre.length < 5 || post.length < 3) return null;
+    if ([...pre, ...post].some((p) => p.st !== "PLAYING" || !Number.isFinite(p.x) || !Number.isFinite(p.y))) return null;
+    const fit = (key) => { // least-squares quadratic v(t) = a + b t + c t^2, t in seconds relative to T
+      const S = [0, 0, 0, 0, 0], R = [0, 0, 0];
+      for (const p of pre) { const t = (p.t - T) / 1000; for (let k = 0; k < 5; k++) S[k] += t ** k; for (let k = 0; k < 3; k++) R[k] += p[key] * t ** k; }
+      const M = [[S[0], S[1], S[2]], [S[1], S[2], S[3]], [S[2], S[3], S[4]]];
+      const det = (m) => m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+      const D = det(M);
+      if (Math.abs(D) < 1e-12) { const m = pre.reduce((a, p) => a + p[key], 0) / pre.length; return () => m; }
+      const [a, b, c] = [0, 1, 2].map((i) => det(M.map((row, r) => row.map((v, col) => (col === i ? R[r] : v)))) / D);
+      return (t) => a + b * t + c * t * t;
+    };
+    const fx = fit("x"), fy = fit("y");
+    const noise = Math.sqrt(pre.reduce((acc, p) => { const t = (p.t - T) / 1000; return acc + (p.x - fx(t)) ** 2 + (p.y - fy(t)) ** 2; }, 0) / pre.length);
+    const dev = Math.max(...post.map((p) => { const t = (p.t - T) / 1000; return Math.hypot(p.x - fx(t), p.y - fy(t)); }));
+    const moved = Math.hypot(post.at(-1).x - pre[0].x, post.at(-1).y - pre[0].y);
+    return { dev, noise, moved };
+  };
+  const controlAB = async (pairs = 3) => {
+    await installRecorder();
+    const results = [];
+    for (let i = 0; i < pairs; i++) {
+      const c = await state();
+      if (c?.state !== "playing") break;
+      // reposition with the keep-alive bot, then let any flap impulse leave the fit window
+      if (c.y > flapLine) await page.keyboard.press("Space");
+      await sleep(260);
+      const tA = await nowInPage(); await sleep(170);
+      const tB = await nowInPage(); await page.keyboard.press("Space"); await sleep(170);
+      const samples = await page.evaluate(() => window.__ptRec.samples.slice());
+      const A = fitDev(samples, tA), B = fitDev(samples, tB);
+      if (!A || !B) { results.push({ valid: false }); continue; }
+      const thr = Math.max(8, 3 * A.dev, 4 * Math.max(A.noise, B.noise));
+      results.push({ valid: true, A: +A.dev.toFixed(1), B: +B.dev.toFixed(1), thr: +thr.toFixed(1), pass: B.dev > thr, moved: Math.max(A.moved, B.moved) });
+    }
+    const valid = results.filter((r) => r.valid);
+    return { valid: valid.length, passed: valid.filter((r) => r.pass).length, moved: valid.length ? Math.max(...valid.map((r) => r.moved)) : 0, pairs: results };
+  };
+  const fmtAB = (ab) => `${ab.passed}/${ab.valid} A/B pairs steer [${ab.pairs.map((r) => (r.valid ? `ctrl ${r.A}px vs input ${r.B}px (thr ${r.thr})` : "void")).join("; ")}]`;
   const waitState = async (want, ms) => { const t0 = Date.now(); let s; while (Date.now() - t0 < ms) { s = await state(); if (s?.state === want) return s; await sleep(100); } return s; };
 
   try {
@@ -132,12 +191,8 @@ export async function playtest(url, { outDir = "playtest-out", tag = "pt", hookl
 
     // --- input changes the player's motion (trajectory with vs without input) ---
     if (useHook && s2?.state === "playing" && Number.isFinite(s2.x)) {
-      const p0 = await state(); await sleep(350); const p1 = await state();
-      await page.keyboard.press("Space"); await page.keyboard.press("ArrowUp"); await clickCanvas();
-      await page.keyboard.down("ArrowRight"); await sleep(350); await page.keyboard.up("ArrowRight");
-      const p2 = await state();
-      const dd = Math.hypot((p2.x - p1.x) - (p1.x - p0.x), (p2.y - p1.y) - (p1.y - p0.y));
-      add("input_changes_player_motion", dd > 4, `idle Δ=(${(p1.x - p0.x).toFixed(0)},${(p1.y - p0.y).toFixed(0)}) vs input Δ=(${(p2.x - p1.x).toFixed(0)},${(p2.y - p1.y).toFixed(0)})`);
+      const ab = await controlAB();
+      add("input_changes_player_motion", ab.valid >= 2 && ab.passed >= 2, ab.valid >= 2 ? fmtAB(ab) : `not enough valid A/B pairs (${ab.valid}); ${fmtAB(ab)}`);
     } else {
       const a = await pixels(); await page.keyboard.press("Space"); await clickCanvas(); await sleep(300);
       const c2 = changed(a, await pixels()); add("input_changes_player_motion", c2 > 0.003, `${(c2 * 100).toFixed(1)}% pixels changed (pixel-only, hookless)`);
@@ -215,19 +270,40 @@ export async function playtest(url, { outDir = "playtest-out", tag = "pt", hookl
 
     // --- lose path: stop all input ---
     if (useHook) {
+      // Bank a non-zero score first so the post-restart reset check is meaningful, then go fully idle.
       let s4 = await state();
+      const tb = Date.now();
+      while (Date.now() - tb < 15000) {
+        s4 = await state();
+        if (s4?.state === "playing" && s4.score >= 1) break;
+        if (s4?.state !== "playing") { await page.keyboard.press("Space"); await sleep(250); continue; }
+        if (s4.y > flapLine) await page.keyboard.press("Space");
+        await sleep(50);
+      }
       if (s4?.state !== "playing") { await startInput(); await sleep(300); }
       s4 = await waitState("over", 17000);
       await shot("over");
-      add("idle_player_loses", s4?.state === "over", `state after idle: ${s4?.raw}`);
+      add("idle_player_loses", s4?.state === "over", `state after idle: ${s4?.raw}, score at game over=${s4?.score}`);
       if (s4?.state === "over") {
         await sleep(400);
         await page.keyboard.press("Space"); await sleep(250);
         let s5 = await state();
         if (s5?.state !== "playing") { await page.keyboard.press("KeyR"); await sleep(250); s5 = await state(); }
         if (s5?.state !== "playing") { await clickCanvas(); await sleep(250); s5 = await state(); }
-        add("restart_works", s5?.state === "playing", `after restart: ${s5?.raw}, score=${s5?.score}`);
-        await sleep(400); await shot("restarted");
+        // A real restart = PLAYING + score reset to 0 + the player still moves + fresh input still steers (same A/B test).
+        const scoreAfter = s5?.score;
+        const ab = s5?.state === "playing" ? await controlAB() : null;
+        const reasons = [];
+        if (s5?.state !== "playing") reasons.push(`state ${s5?.raw}`);
+        if (s5?.state === "playing" && scoreAfter !== 0) reasons.push(`score not reset (${s4.score}→${scoreAfter})`);
+        if (s5?.state === "playing") {
+          const frames = await page.evaluate(() => (window.__ptRec ? window.__ptRec.samples.slice(-30) : []));
+          const span = frames.length ? Math.max(...frames.map((p) => p.y)) - Math.min(...frames.map((p) => p.y)) + Math.max(...frames.map((p) => p.x)) - Math.min(...frames.map((p) => p.x)) : 0;
+          if (span < 2 && (!ab || ab.moved < 2)) reasons.push("player frozen after restart");
+          else if (!ab || ab.valid < 2 || ab.passed < 2) reasons.push(`input no longer steers after restart (${ab ? fmtAB(ab) : "no data"})`);
+        }
+        add("restart_works", reasons.length === 0, reasons.length ? reasons.join("; ") : `PLAYING, score ${s4.score}→${scoreAfter}, ${fmtAB(ab)}${s4.score === 0 ? " (note: game-over score was 0, reset not strongly tested)" : ""}`);
+        await shot("restarted");
       } else add("restart_works", false, "never reached game over");
     } else {
       await sleep(8000); await shot("over");
